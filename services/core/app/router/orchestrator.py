@@ -1,0 +1,687 @@
+"""5-slot multi-model collaborative router implementing DESIGN.md §2.2 & §2.3."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+import uuid
+from collections import deque
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.config import RuntimeConfigStore
+from app.prompts.kurisu import (
+    build_fast_condenser_prompt,
+    build_persona_replyer_prompt,
+    build_tool_planner_prompt,
+    build_visual_mind_prompt,
+    get_all_slots_failed_reply,
+    get_missing_key_reply,
+)
+from app.prompts.persona_store import DEFAULT_PERSONA_STORE, PersonaStore
+from app.protocol import (
+    AssistantPerformMessage,
+    AssistantPerformPayload,
+    AssistantStateMessage,
+    AssistantStatePayload,
+    OutboundMessage,
+    UserChatAttachment,
+    UserChatMessage,
+)
+from app.router.providers import (
+    GeminiProvider,
+    LLMProviderClient,
+    OpenAICompatibleProvider,
+)
+from app.router.tag_parser import StreamingBubbleChunker
+from app.router.tools import ToolRegistry, build_default_tool_registry
+from app.router.types import (
+    ChatMessage,
+    CompletionResult,
+    ImagePart,
+    MemoryContextProvider,
+    NullMemoryContextProvider,
+    ProviderTarget,
+)
+from app.tts import TTSService
+from app.tts.providers import clean_spoken_text
+
+logger = logging.getLogger("kurisu04.router")
+
+_DATA_URI_RE = re.compile(r"^data:(?P<mime>image/[a-zA-Z0-9.+-]+);base64,(?P<data>.+)$", re.DOTALL)
+
+# Lightweight intent cues to avoid waking heavy Slot D on ordinary daily chat (~70%).
+_TOOL_INTENT_RE = re.compile(
+    r"(几点|什么时间|现在时间|今天几号|星期几|日期|运行状态|当前状态|"
+    r"多少\s*fps|当前帧率|tts\s*模式|主动看屏开关|待办|清单|todo|番茄钟|提醒我)",
+    re.IGNORECASE,
+)
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:8]}"
+
+
+def _now() -> float:
+    return round(time.time(), 3)
+
+
+def _extract_attachments(
+    attachments: list[UserChatAttachment] | None,
+) -> tuple[list[ImagePart], list[str]]:
+    """Split WS `user.chat.attachments` into inline image parts and plain text excerpts."""
+    images: list[ImagePart] = []
+    texts: list[str] = []
+    if not attachments:
+        return images, texts
+
+    for att in attachments:
+        raw_data = att.data.strip()
+        mime = (att.mime_type or "").strip().lower()
+        match = _DATA_URI_RE.match(raw_data)
+        if match:
+            images.append(ImagePart(mime_type=match.group("mime"), data_b64=match.group("data")))
+            continue
+
+        if att.type == "screenshot" or mime.startswith("image/"):
+            images.append(
+                ImagePart(
+                    mime_type=mime if mime.startswith("image/") else "image/png",
+                    data_b64=raw_data,
+                )
+            )
+            continue
+
+        label = f"[{att.type}{f': {att.name}' if att.name else ''}]"
+        texts.append(f"{label}\n{raw_data}")
+    return images, texts
+
+
+@dataclass
+class RouteResult:
+    channel: str  # "fast_chat" | "visual_direct" | "agent_loop" | "condense" | "missing_key" | "error"
+    slot_used: str
+    provider: str = ""
+    model: str = ""
+    first_token_ms: float | None = None
+    total_ms: float = 0.0
+    condensed: bool = False
+    tool_rounds: int = 0
+    fallbacks_used: int = 0
+    final_text: str = ""
+
+
+@dataclass
+class _TurnRecord:
+    user: str
+    assistant: str
+
+
+class MultiModelRouter:
+    """Routes `user.chat` across 3 realtime channels and 5 configured role slots."""
+
+    def __init__(
+        self,
+        config: RuntimeConfigStore,
+        *,
+        providers: dict[str, LLMProviderClient] | None = None,
+        memory_provider: MemoryContextProvider | None = None,
+        tool_registry: ToolRegistry | None = None,
+        persona_store: PersonaStore | None = None,
+        tts_service: TTSService | None = None,
+        history_turns: int = 8,
+    ) -> None:
+        self.config = config
+        self._providers: dict[str, LLMProviderClient] = providers or {
+            "openai_compatible": OpenAICompatibleProvider(),
+            "gemini": GeminiProvider(),
+        }
+        self.memory_provider: MemoryContextProvider = memory_provider or NullMemoryContextProvider()
+        self.tool_registry: ToolRegistry = tool_registry or build_default_tool_registry(config)
+        self.persona_store: PersonaStore = persona_store or DEFAULT_PERSONA_STORE
+        self.tts_service: TTSService = tts_service or TTSService(config)
+        self._history: deque[_TurnRecord] = deque(maxlen=history_turns)
+        self.last_route: RouteResult | None = None
+
+    def set_memory_provider(self, provider: MemoryContextProvider) -> None:
+        """Mount WP-2.2 four-layer memory engine seamlessly without touching router logic."""
+        self.memory_provider = provider
+
+    def _build_slot_candidates(self, slot_name: str) -> list[ProviderTarget]:
+        targets: list[ProviderTarget] = []
+        for entry in self.config.resolve_slot_targets(slot_name):
+            kind = str(entry["kind"])
+            if kind not in self._providers:
+                continue
+            targets.append(
+                ProviderTarget(
+                    slot=slot_name,
+                    provider=str(entry["provider"]),
+                    kind=kind,
+                    base_url=str(entry["base_url"]),
+                    model=str(entry["model"]),
+                    api_key=str(entry["api_key"]),
+                    temperature=float(entry["temperature"]),
+                    max_tokens=int(entry["max_tokens"]),
+                    timeout_sec=float(entry["timeout_sec"]),
+                )
+            )
+        return targets
+
+    def _condense_limits(self) -> tuple[int, int]:
+        gate = self.config.get_slot_config("fast_gate")
+        trigger = int(gate.get("condense_trigger_chars", 1500))
+        target = int(gate.get("condense_target_chars", 500))
+        return max(200, trigger), max(100, target)
+
+    def _max_tool_rounds(self) -> int:
+        planner = self.config.get_slot_config("tool_planner")
+        return max(1, int(planner.get("max_tool_rounds", 2)))
+
+    def _history_messages(self) -> list[ChatMessage]:
+        msgs: list[ChatMessage] = []
+        for turn in self._history:
+            msgs.append(ChatMessage(role="user", content=turn.user))
+            msgs.append(ChatMessage(role="assistant", content=turn.assistant))
+        return msgs
+
+    async def _complete_with_fallback(
+        self,
+        slot_name: str,
+        messages: list[ChatMessage],
+        *,
+        tools: list | None = None,
+    ) -> tuple[CompletionResult, int]:
+        candidates = self._build_slot_candidates(slot_name)
+        if not candidates:
+            raise RuntimeError(f"No usable API provider configured for slot {slot_name!r}")
+
+        last_err: Exception | None = None
+        for idx, target in enumerate(candidates):
+            client = self._providers[target.kind]
+            try:
+                async with asyncio.timeout(target.timeout_sec):
+                    result = await client.complete(target, messages, tools=tools)
+                return result, idx
+            except Exception as exc:
+                last_err = exc
+                logger.warning(
+                    "Slot %s candidate %s/%s failed (%s); trying fallback",
+                    slot_name,
+                    target.provider,
+                    target.model,
+                    exc,
+                )
+        raise RuntimeError(f"All candidates failed for slot {slot_name!r}: {last_err}")
+
+    async def _translate_line_to_kurisu_ja(self, chinese_line: str) -> str:
+        """Safety-net converter when `voice_language == 'ja'` and an LLM chunk omitted `[ja:...]`."""
+        cleaned = clean_spoken_text(chinese_line)
+        if not cleaned:
+            return ""
+        sys_prompt = (
+            "把输入的中文台词翻成《命运石之门》牧濑红莉栖地道自然的日语口语台词（一句简短口语，不要任何括号、引号、解释或前缀）。"
+        )
+        messages = [
+            ChatMessage(role="system", content=sys_prompt),
+            ChatMessage(role="user", content=cleaned),
+        ]
+        try:
+            async with asyncio.timeout(4.5):
+                res, _ = await self._complete_with_fallback("fast_gate", messages)
+            from app.router.tag_parser import StreamingTagStripper
+
+            stripper = StreamingTagStripper()
+            ja = (stripper.feed(res.text).text + stripper.flush().text).strip().strip("「」『』\"'")
+            return ja
+        except Exception as exc:
+            logger.warning("Japanese fallback translation skipped (%s)", exc)
+            return ""
+
+    async def _condense_text(self, raw_text: str, target_chars: int) -> tuple[str, int]:
+        """Run stateless Slot A (fast_gate) condenser with NO parent conversation history."""
+        sys_prompt = build_fast_condenser_prompt(target_chars)
+        messages = [
+            ChatMessage(role="system", content=sys_prompt),
+            ChatMessage(role="user", content=raw_text),
+        ]
+        try:
+            result, fallbacks = await self._complete_with_fallback("fast_gate", messages)
+            summary = result.text.strip()
+            if summary:
+                if len(summary) > target_chars:
+                    summary = summary[:target_chars]
+                return summary, fallbacks
+        except Exception as exc:
+            logger.warning("Slot A condenser unavailable (%s); using truncated excerpt", exc)
+        return raw_text[:target_chars], 0
+
+    async def _run_tool_loop(
+        self,
+        user_text: str,
+        memory_context: str,
+        condense_trigger: int,
+        condense_target: int,
+    ) -> tuple[str, int, bool, int]:
+        """Run bounded Slot D Function Calling loop (stop-loss on max rounds or 2 failures)."""
+        max_rounds = self._max_tool_rounds()
+        tool_defs = self.tool_registry.definitions()
+        messages: list[ChatMessage] = [
+            ChatMessage(role="system", content=build_tool_planner_prompt(memory_context=memory_context)),
+            ChatMessage(role="user", content=user_text),
+        ]
+
+        rounds_done = 0
+        consecutive_failures = 0
+        condensed_any = False
+        fallbacks_total = 0
+        evidence_lines: list[str] = []
+
+        for _ in range(max_rounds):
+            rounds_done += 1
+            result, fb = await self._complete_with_fallback(
+                "tool_planner", messages, tools=tool_defs
+            )
+            fallbacks_total += fb
+
+            if not result.tool_calls:
+                if result.text.strip():
+                    evidence_lines.append(result.text.strip())
+                break
+
+            messages.append(
+                ChatMessage(role="assistant", content=result.text, tool_calls=result.tool_calls)
+            )
+            for tc in result.tool_calls:
+                ok, output = self.tool_registry.execute(tc.name, tc.arguments)
+                if ok:
+                    consecutive_failures = 0
+                else:
+                    consecutive_failures += 1
+
+                if len(output) > condense_trigger:
+                    output, c_fb = await self._condense_text(output, condense_target)
+                    fallbacks_total += c_fb
+                    condensed_any = True
+
+                evidence_lines.append(f"{tc.name} ({'ok' if ok else 'error'}): {output}")
+                messages.append(
+                    ChatMessage(role="tool", content=output, tool_call_id=tc.id, name=tc.name)
+                )
+
+                if consecutive_failures >= 2:
+                    logger.warning("Slot D hit 2 consecutive tool failures; stopping early")
+                    evidence_lines.append("（工具连续失败 2 次，已止损不再重试。）")
+                    return "\n".join(evidence_lines), rounds_done, condensed_any, fallbacks_total
+
+        return "\n".join(evidence_lines), rounds_done, condensed_any, fallbacks_total
+
+    async def _stream_with_fallback(
+        self,
+        slot_name: str,
+        messages: list[ChatMessage],
+    ) -> AsyncIterator[tuple[str, ProviderTarget, int]]:
+        """Yield `(token, target, fallbacks_used)`; falls back only before first emitted token."""
+        candidates = self._build_slot_candidates(slot_name)
+        if not candidates:
+            raise RuntimeError(f"No usable API provider configured for slot {slot_name!r}")
+
+        last_err: Exception | None = None
+        for idx, target in enumerate(candidates):
+            client = self._providers[target.kind]
+            emitted_any = False
+            try:
+                async with asyncio.timeout(target.timeout_sec):
+                    async for token in client.stream_text(target, messages):
+                        if token:
+                            emitted_any = True
+                            yield token, target, idx
+                return
+            except Exception as exc:
+                last_err = exc
+                if emitted_any:
+                    logger.warning(
+                        "Slot %s stream interrupted mid-reply on %s/%s (%s); stopping cleanly",
+                        slot_name,
+                        target.provider,
+                        target.model,
+                        exc,
+                    )
+                    return
+                logger.warning(
+                    "Slot %s candidate %s/%s failed before first token (%s); trying fallback",
+                    slot_name,
+                    target.provider,
+                    target.model,
+                    exc,
+                )
+        raise RuntimeError(f"All candidates failed for slot {slot_name!r}: {last_err}")
+
+    def needs_tool_planner(self, text: str) -> bool:
+        return bool(_TOOL_INTENT_RE.search(text))
+
+    async def stream_chat_events(
+        self,
+        msg: UserChatMessage,
+        *,
+        utterance_id: str | None = None,
+    ) -> AsyncIterator[OutboundMessage]:
+        """Execute 3-channel routing and yield schema-valid WS outbound messages."""
+        t0 = time.perf_counter()
+        utt_id = utterance_id or _new_id("chat")
+        user_text = msg.payload.text.strip()
+        images, text_attachments = _extract_attachments(msg.payload.attachments)
+
+        # Always signal thinking state first.
+        yield AssistantStateMessage(
+            id=_new_id("srv"),
+            ts=_now(),
+            payload=AssistantStatePayload(status="thinking"),
+        )
+
+        if not self.config.has_any_api_key():
+            missing_text = get_missing_key_reply(self.persona_store)
+            total_ms = round((time.perf_counter() - t0) * 1000, 2)
+            self.last_route = RouteResult(
+                channel="missing_key",
+                slot_used="none",
+                total_ms=total_ms,
+                final_text=missing_text,
+            )
+            yield AssistantPerformMessage(
+                id=_new_id("srv"),
+                ts=_now(),
+                payload=AssistantPerformPayload(
+                    utterance_id=utt_id,
+                    text_chunk=missing_text,
+                    expression="waiting",
+                    motion="tilt",
+                    mode="bubble_only",
+                    is_final=True,
+                ),
+            )
+            yield AssistantStateMessage(
+                id=_new_id("srv"),
+                ts=_now(),
+                payload=AssistantStatePayload(status="idle"),
+            )
+            return
+
+        condense_trigger, condense_target = self._condense_limits()
+        memory_context = await self.memory_provider.build_context(user_text)
+
+        combined_attach_text = "\n\n".join(text_attachments).strip()
+        total_input_text = "\n\n".join(p for p in (user_text, combined_attach_text) if p)
+
+        channel = "fast_chat"
+        slot_to_stream = "persona_replyer"
+        condensed = False
+        tool_rounds = 0
+        fallbacks_used = 0
+        condensed_context = ""
+        tool_evidence = ""
+
+        tts_cfg_now = self.config.get_tts_config()
+        voice_active_now = self.tts_service.active_mode() != "bubble_only"
+        voice_lang_now = str(tts_cfg_now.get("voice_language") or "ja").strip().lower()
+        use_japanese_voice = voice_active_now and voice_lang_now == "ja"
+
+        # Channel 2: Visual Mind direct multimodal path (zero second-hand text relay)
+        if images:
+            channel = "visual_direct"
+            slot_to_stream = "visual_mind"
+            prompt_text = total_input_text or "帮我看看这张图里有什么值得注意的地方。"
+            if len(prompt_text) > condense_trigger:
+                prompt_text, c_fb = await self._condense_text(prompt_text, condense_target)
+                fallbacks_used += c_fb
+                condensed = True
+            stream_messages = [
+                ChatMessage(
+                    role="system",
+                    content=build_visual_mind_prompt(
+                        memory_context=memory_context,
+                        persona_store=self.persona_store,
+                        japanese_voice=use_japanese_voice,
+                    ),
+                ),
+                *self._history_messages(),
+                ChatMessage(role="user", content=prompt_text, images=images),
+            ]
+        else:
+            # Channel 3a: Long text / attachment -> stateless Slot A condenser -> Slot C
+            if len(total_input_text) > condense_trigger:
+                channel = "condense"
+                condensed_context, c_fb = await self._condense_text(
+                    total_input_text, condense_target
+                )
+                fallbacks_used += c_fb
+                condensed = True
+
+            # Channel 3b: Tool intent -> Slot D bounded loop (with Slot A condense on huge results)
+            if self.needs_tool_planner(user_text):
+                channel = "agent_loop"
+                try:
+                    (
+                        tool_evidence,
+                        tool_rounds,
+                        tool_condensed,
+                        t_fb,
+                    ) = await self._run_tool_loop(
+                        user_text,
+                        memory_context,
+                        condense_trigger,
+                        condense_target,
+                    )
+                    condensed = condensed or tool_condensed
+                    fallbacks_used += t_fb
+                except Exception as exc:
+                    logger.warning("Slot D tool planner failed (%s); falling back to Slot C", exc)
+                    tool_evidence = f"工具规划暂不可用：{exc}"
+
+            display_user_msg = user_text or "（请根据已附带的资料简短总结并给出建议。）"
+            if combined_attach_text and not condensed:
+                display_user_msg = total_input_text
+
+            stream_messages = [
+                ChatMessage(
+                    role="system",
+                    content=build_persona_replyer_prompt(
+                        memory_context=memory_context,
+                        tool_evidence=tool_evidence,
+                        condensed_context=condensed_context,
+                        persona_store=self.persona_store,
+                        japanese_voice=use_japanese_voice,
+                    ),
+                ),
+                *self._history_messages(),
+                ChatMessage(role="user", content=display_user_msg),
+            ]
+
+        chunker = StreamingBubbleChunker()
+        first_token_ms: float | None = None
+        used_target: ProviderTarget | None = None
+        speaking_emitted = False
+        collected_clean_parts: list[str] = []
+        tts_tripped_for_turn = False
+        active_expression: str | None = None
+
+        def _has_ja_kana_or_ascii_only(s: str) -> bool:
+            has_kana = any("\u3040" <= ch <= "\u30ff" for ch in s)
+            if has_kana:
+                return True
+            # Pure English/ASCII (e.g. "El Psy Kongroo") doesn't need Chinese->Japanese translation
+            has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in s)
+            return not has_cjk
+
+        async def _build_perform_message(
+            text_chunk: str,
+            *,
+            spoken_text: str | None = None,
+            expression: str | None = None,
+            motion: str | None = None,
+            is_final: bool = False,
+        ) -> AssistantPerformMessage:
+            nonlocal tts_tripped_for_turn, active_expression
+            if expression:
+                active_expression = expression
+
+            mode = "bubble_only"
+            audio_b64: str | None = None
+            audio_mime: str | None = None
+            mouth_envelope: list[float] | None = None
+
+            if (
+                (text_chunk.strip() or (spoken_text and spoken_text.strip()))
+                and not tts_tripped_for_turn
+                and self.tts_service.active_mode() != "bubble_only"
+            ):
+                if use_japanese_voice:
+                    if spoken_text and spoken_text.strip():
+                        voice_line = spoken_text.strip()
+                    elif not clean_spoken_text(text_chunk):
+                        voice_line = ""
+                    elif _has_ja_kana_or_ascii_only(text_chunk):
+                        voice_line = text_chunk.strip()
+                    else:
+                        voice_line = await self._translate_line_to_kurisu_ja(text_chunk.strip())
+                else:
+                    voice_line = text_chunk.strip() or (spoken_text or "").strip()
+
+                if voice_line:
+                    tts_res = await self.tts_service.synthesize_chunk(
+                        voice_line,
+                        expression=active_expression,
+                    )
+                    if tts_res.is_voice:
+                        mode = "voice"
+                        audio_b64 = tts_res.audio_b64
+                        audio_mime = tts_res.audio_mime
+                        mouth_envelope = tts_res.mouth_envelope
+                    elif tts_res.fallback_reason != "non_spoken_cue":
+                        # Single-turn fast circuit breaker: remaining chunks skip TTS cleanly.
+                        # Pure stage-direction chunks (e.g. "（叹气）") do NOT trip the circuit breaker.
+                        tts_tripped_for_turn = True
+                        logger.warning(
+                            "TTS tripped for utterance_id=%s (reason=%s); falling back to bubble_only",
+                            utt_id,
+                            tts_res.fallback_reason or "unavailable",
+                        )
+
+            return AssistantPerformMessage(
+                id=_new_id("srv"),
+                ts=_now(),
+                payload=AssistantPerformPayload(
+                    utterance_id=utt_id,
+                    text_chunk=text_chunk,
+                    expression=expression,
+                    motion=motion,
+                    mode=mode,
+                    audio_b64=audio_b64,
+                    audio_mime=audio_mime,
+                    mouth_envelope=mouth_envelope,
+                    is_final=is_final,
+                ),
+            )
+
+        try:
+            async for token, target, fb_idx in self._stream_with_fallback(
+                slot_to_stream, stream_messages
+            ):
+                if first_token_ms is None:
+                    first_token_ms = round((time.perf_counter() - t0) * 1000, 2)
+                    used_target = target
+                    fallbacks_used += fb_idx
+
+                emitted_chunks = chunker.feed(token)
+                for seg in emitted_chunks:
+                    if not speaking_emitted:
+                        speaking_emitted = True
+                        yield AssistantStateMessage(
+                            id=_new_id("srv"),
+                            ts=_now(),
+                            payload=AssistantStatePayload(status="speaking"),
+                        )
+                    collected_clean_parts.append(seg.text)
+                    yield await _build_perform_message(
+                        seg.text,
+                        spoken_text=seg.spoken_text,
+                        expression=seg.expression,
+                        motion=seg.motion,
+                        is_final=False,
+                    )
+
+            tail_chunks = chunker.finish()
+            for idx, seg in enumerate(tail_chunks):
+                if not speaking_emitted:
+                    speaking_emitted = True
+                    yield AssistantStateMessage(
+                        id=_new_id("srv"),
+                        ts=_now(),
+                        payload=AssistantStatePayload(status="speaking"),
+                    )
+                collected_clean_parts.append(seg.text)
+                yield await _build_perform_message(
+                    seg.text,
+                    spoken_text=seg.spoken_text,
+                    expression=seg.expression,
+                    motion=seg.motion,
+                    is_final=(idx == len(tail_chunks) - 1),
+                )
+
+            if not tail_chunks and speaking_emitted:
+                # Stream ended right after a punctuation flush -> emit clean terminal frame.
+                yield await _build_perform_message("", is_final=True)
+
+            final_text = "".join(collected_clean_parts)
+            total_ms = round((time.perf_counter() - t0) * 1000, 2)
+            self.last_route = RouteResult(
+                channel=channel,
+                slot_used=slot_to_stream,
+                provider=used_target.provider if used_target else "",
+                model=used_target.model if used_target else "",
+                first_token_ms=first_token_ms,
+                total_ms=total_ms,
+                condensed=condensed,
+                tool_rounds=tool_rounds,
+                fallbacks_used=fallbacks_used,
+                final_text=final_text,
+            )
+
+            if final_text:
+                turn_user = user_text or "（附件消息）"
+                self._history.append(_TurnRecord(user=turn_user, assistant=final_text))
+                await self.memory_provider.record_turn(
+                    turn_user, final_text, channel=channel
+                )
+        except Exception as exc:
+            err_text = get_all_slots_failed_reply(self.persona_store)
+            logger.error("Router failed across all candidates on channel=%s: %s", channel, exc)
+            total_ms = round((time.perf_counter() - t0) * 1000, 2)
+            self.last_route = RouteResult(
+                channel="error",
+                slot_used=slot_to_stream,
+                total_ms=total_ms,
+                fallbacks_used=fallbacks_used,
+                final_text=err_text,
+            )
+            yield AssistantPerformMessage(
+                id=_new_id("srv"),
+                ts=_now(),
+                payload=AssistantPerformPayload(
+                    utterance_id=utt_id,
+                    text_chunk=err_text,
+                    expression="annoyed",
+                    motion="sigh",
+                    mode="bubble_only",
+                    is_final=True,
+                ),
+            )
+        finally:
+            yield AssistantStateMessage(
+                id=_new_id("srv"),
+                ts=_now(),
+                payload=AssistantStatePayload(status="idle"),
+            )

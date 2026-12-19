@@ -1,0 +1,271 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import {
+  IPC_CHANNELS,
+  type AudioSettingsSavePayload,
+  type AudioSettingsView,
+  type AudioTestPayload,
+  type AudioTestResult,
+  type ChatSubmissionPayload,
+  type ClipboardReadResult,
+  type CursorBroadcastPayload,
+  type DesktopStateSnapshot,
+  type KurisuDesktopBridge,
+  type LlmModelsListResult,
+  type LlmProbePayload,
+  type LlmProbeResult,
+  type LlmSettingsSavePayload,
+  type LlmSettingsView,
+  type LocalFilesReadResult,
+  type PersonaSavePayload,
+  type PersonaSettingsView,
+  type PhysicalDragEndedInfo,
+  type RendererHoverReport,
+  type SettingsTabName,
+  type SnipCropRect,
+  type SnipInitPayload
+} from '../shared/ipc';
+import type { PendingAttachment } from '../shared/attachments';
+import type { ConfirmChoice, FpsOption, TtsMode, WindowAction } from '../shared/protocol';
+
+const bridge: KurisuDesktopBridge = {
+  getState: () => ipcRenderer.invoke(IPC_CHANNELS.GET_STATE) as Promise<DesktopStateSnapshot>,
+
+  setIgnoreMouseEvents: (ignore: boolean) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_IGNORE_MOUSE, ignore);
+  },
+
+  reportHoverHitTest: (report: RendererHoverReport) => {
+    ipcRenderer.send(IPC_CHANNELS.REPORT_HOVER_HIT, report);
+  },
+
+  moveWindowBy: (dx: number, dy: number) => {
+    ipcRenderer.send(IPC_CHANNELS.MOVE_WINDOW_BY, dx, dy);
+  },
+
+  startWindowDrag: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.START_WINDOW_DRAG) as Promise<boolean>,
+
+  startCameraPan: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.START_CAMERA_PAN) as Promise<boolean>,
+
+  endWindowDrag: () => {
+    ipcRenderer.send(IPC_CHANNELS.END_WINDOW_DRAG);
+  },
+
+  onPhysicalCameraPanDelta: (cb: (delta: { dx: number; dy: number }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, delta: { dx: number; dy: number }) => {
+      cb(delta);
+    };
+    ipcRenderer.on(IPC_CHANNELS.CAMERA_PAN_DELTA, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.CAMERA_PAN_DELTA, listener);
+  },
+
+  onPhysicalDragEnded: (cb: (info: PhysicalDragEndedInfo) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, info: PhysicalDragEndedInfo) => {
+      cb(info);
+    };
+    ipcRenderer.on(IPC_CHANNELS.PHYSICAL_DRAG_ENDED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.PHYSICAL_DRAG_ENDED, listener);
+  },
+
+  scaleWindow: (factor: number) => {
+    ipcRenderer.send(IPC_CHANNELS.SCALE_WINDOW, factor);
+  },
+
+  resetWindowSize: () => {
+    ipcRenderer.send(IPC_CHANNELS.RESET_WINDOW_SIZE);
+  },
+
+  applyWindowControl: (action: WindowAction, fps?: FpsOption) => {
+    ipcRenderer.send(IPC_CHANNELS.APPLY_WINDOW_CONTROL, action, fps);
+  },
+
+  setFps: (fps: FpsOption) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_FPS, fps);
+  },
+
+  setLockedClickThrough: (locked: boolean) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_LOCKED, locked);
+  },
+
+  setCompanionClickThrough: (active: boolean) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_COMPANION_THROUGH, active);
+  },
+
+  setBubbleOnlyMute: (muted: boolean) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_BUBBLE_MUTE, muted);
+  },
+
+  setTtsMode: (mode: TtsMode) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_TTS_MODE, mode);
+  },
+
+  setConfirmShortcutsActive: (active: boolean, promptId?: string) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_CONFIRM_SHORTCUTS, active, promptId);
+  },
+
+  onCursorUpdate: (cb: (payload: CursorBroadcastPayload) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: CursorBroadcastPayload) => {
+      cb(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.CURSOR_UPDATE, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.CURSOR_UPDATE, listener);
+  },
+
+  onStateChange: (cb: (state: DesktopStateSnapshot) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: DesktopStateSnapshot) => {
+      cb(state);
+    };
+    ipcRenderer.on(IPC_CHANNELS.STATE_CHANGED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.STATE_CHANGED, listener);
+  },
+
+  onConfirmShortcutTriggered: (cb: (choice: ConfirmChoice) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, choice: ConfirmChoice) => {
+      cb(choice);
+    };
+    ipcRenderer.on(IPC_CHANNELS.CONFIRM_SHORTCUT_TRIGGERED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.CONFIRM_SHORTCUT_TRIGGERED, listener);
+  },
+
+  onResetView: (cb: () => void) => {
+    const listener = () => cb();
+    ipcRenderer.on(IPC_CHANNELS.RESET_VIEW, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.RESET_VIEW, listener);
+  },
+
+  onRenderCloak: (cb: (cloaked: boolean) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, cloaked: boolean) => {
+      cb(Boolean(cloaked));
+    };
+    ipcRenderer.on(IPC_CHANNELS.SET_RENDER_CLOAK, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.SET_RENDER_CLOAK, listener);
+  },
+
+  toggleInputWindow: () => {
+    ipcRenderer.send(IPC_CHANNELS.TOGGLE_INPUT_WINDOW);
+  },
+
+  hideInputWindow: () => {
+    ipcRenderer.send(IPC_CHANNELS.HIDE_INPUT_WINDOW);
+  },
+
+  setInputDraftActive: (hasDraft: boolean) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_INPUT_DRAFT_ACTIVE, Boolean(hasDraft));
+  },
+
+  submitChat: (payload: ChatSubmissionPayload) => {
+    ipcRenderer.send(IPC_CHANNELS.SUBMIT_CHAT, payload);
+  },
+
+  onChatSubmitted: (cb: (payload: ChatSubmissionPayload) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: ChatSubmissionPayload) => {
+      cb(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.CHAT_SUBMITTED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.CHAT_SUBMITTED, listener);
+  },
+
+  readClipboardAttachment: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.READ_CLIPBOARD_ATTACHMENT) as Promise<ClipboardReadResult>,
+
+  readLocalFiles: (filePaths: string[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.READ_LOCAL_FILES, filePaths) as Promise<LocalFilesReadResult>,
+
+  getPathForFile: (file: File) => {
+    try {
+      return webUtils.getPathForFile(file) || '';
+    } catch {
+      return '';
+    }
+  },
+
+  openInputWithFiles: (filePaths: string[]) =>
+    ipcRenderer.invoke(IPC_CHANNELS.OPEN_INPUT_WITH_FILES, filePaths) as Promise<void>,
+
+  onInputAttachmentsAdded: (
+    cb: (payload: { attachments: PendingAttachment[]; warnings?: string[] }) => void
+  ) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: { attachments: PendingAttachment[]; warnings?: string[] }
+    ) => {
+      cb(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.INPUT_ATTACHMENTS_ADDED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.INPUT_ATTACHMENTS_ADDED, listener);
+  },
+
+  onInputFocus: (cb: () => void) => {
+    const listener = () => cb();
+    ipcRenderer.on(IPC_CHANNELS.INPUT_FOCUS, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.INPUT_FOCUS, listener);
+  },
+
+  startScreenshotCapture: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.START_SCREENSHOT_CAPTURE) as Promise<void>,
+
+  onSnipInit: (cb: (payload: SnipInitPayload) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: SnipInitPayload) => {
+      cb(payload);
+    };
+    ipcRenderer.on(IPC_CHANNELS.SNIP_INIT, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.SNIP_INIT, listener);
+  },
+
+  completeSnipSelection: (rect: SnipCropRect | null) => {
+    ipcRenderer.send(IPC_CHANNELS.SNIP_COMPLETE, rect);
+  },
+
+  openSettingsWindow: (tab?: SettingsTabName) => {
+    ipcRenderer.send(IPC_CHANNELS.OPEN_SETTINGS_WINDOW, tab);
+  },
+
+  closeSettingsWindow: () => {
+    ipcRenderer.send(IPC_CHANNELS.CLOSE_SETTINGS_WINDOW);
+  },
+
+  onSettingsSwitchTab: (cb: (tab: SettingsTabName) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, tab: SettingsTabName) => {
+      cb(tab);
+    };
+    ipcRenderer.on(IPC_CHANNELS.SETTINGS_SWITCH_TAB, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.SETTINGS_SWITCH_TAB, listener);
+  },
+
+  getLlmSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_LLM_SETTINGS) as Promise<LlmSettingsView>,
+
+  saveLlmSettings: (payload: LlmSettingsSavePayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SAVE_LLM_SETTINGS, payload) as Promise<LlmSettingsView>,
+
+  listLlmModels: (payload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LIST_LLM_MODELS, payload) as Promise<LlmModelsListResult>,
+
+  testLlmSettings: (payload: LlmProbePayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TEST_LLM_SETTINGS, payload) as Promise<LlmProbeResult>,
+
+  getPersonaSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_PERSONA_SETTINGS) as Promise<PersonaSettingsView>,
+
+  savePersonaSettings: (payload: PersonaSavePayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SAVE_PERSONA_SETTINGS, payload) as Promise<PersonaSettingsView>,
+
+  resetPersonaSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.RESET_PERSONA_SETTINGS) as Promise<PersonaSettingsView>,
+
+  getAudioSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_AUDIO_SETTINGS) as Promise<AudioSettingsView>,
+
+  saveAudioSettings: (payload: AudioSettingsSavePayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SAVE_AUDIO_SETTINGS, payload) as Promise<AudioSettingsView>,
+
+  testAudioSettings: (payload: AudioTestPayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TEST_AUDIO_SETTINGS, payload) as Promise<AudioTestResult>,
+
+  reportSmokeStatus: (status) => {
+    ipcRenderer.send(IPC_CHANNELS.SMOKE_STATUS, status);
+  }
+};
+
+contextBridge.exposeInMainWorld('kurisuDesktop', bridge);

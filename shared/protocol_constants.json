@@ -1,0 +1,498 @@
+{
+  "schema_version": "1.0.0",
+  "source_model": {
+    "name": "Kurisu04",
+    "repo": "https://github.com/Linaqruf/kurisu-04",
+    "model_file": "assets/model/Kurisu04/Kurisu04.model3.json",
+    "license_file": "assets/model/Kurisu04/LICENSE.md",
+    "attribution": "Kurisu 04 by @linaqruf_ × Astra · STEINS;GATE fan model",
+    "moc_version": 5,
+    "texture_size": [
+      4096,
+      4096
+    ],
+    "physics_fps": 30
+  },
+  "ws_endpoint": {
+    "host": "127.0.0.1",
+    "port": 18765,
+    "path": "/ws",
+    "url": "ws://127.0.0.1:18765/ws"
+  },
+  "expressions": [
+    "calm",
+    "pleased",
+    "thinking",
+    "annoyed",
+    "flustered",
+    "working",
+    "waiting",
+    "alert",
+    "soft",
+    "proud"
+  ],
+  "expression_files": {
+    "calm": "expressions/calm.exp3.json",
+    "pleased": "expressions/pleased.exp3.json",
+    "thinking": "expressions/thinking.exp3.json",
+    "annoyed": "expressions/annoyed.exp3.json",
+    "flustered": "expressions/flustered.exp3.json",
+    "working": "expressions/working.exp3.json",
+    "waiting": "expressions/waiting.exp3.json",
+    "alert": "expressions/alert.exp3.json",
+    "soft": "expressions/soft.exp3.json",
+    "proud": "expressions/proud.exp3.json"
+  },
+  "motions": [
+    "nod",
+    "nod2",
+    "tilt",
+    "tilt2",
+    "startle",
+    "startle2",
+    "shake",
+    "hello",
+    "oh",
+    "notice",
+    "giggle",
+    "wink",
+    "shy",
+    "sigh",
+    "Settle",
+    "Aside",
+    "Consider",
+    "Lean",
+    "Breathe",
+    "Brighten",
+    "Flustered",
+    "Pleased",
+    "UpHere",
+    "OnePhoto",
+    "NotReady",
+    "InThePicture"
+  ],
+  "motion_groups": {
+    "nod": [
+      {
+        "clip": "nod",
+        "file": "animations/nod.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      },
+      {
+        "clip": "nod2",
+        "file": "animations/nod2.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "tilt": [
+      {
+        "clip": "tilt",
+        "file": "animations/tilt.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      },
+      {
+        "clip": "tilt2",
+        "file": "animations/tilt2.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "startle": [
+      {
+        "clip": "startle",
+        "file": "animations/startle.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      },
+      {
+        "clip": "startle2",
+        "file": "animations/startle2.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "shake": [
+      {
+        "clip": "shake",
+        "file": "animations/shake.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "hello": [
+      {
+        "clip": "hello",
+        "file": "animations/hello.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "oh": [
+      {
+        "clip": "oh",
+        "file": "animations/oh.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "notice": [
+      {
+        "clip": "notice",
+        "file": "animations/notice.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "giggle": [
+      {
+        "clip": "giggle",
+        "file": "animations/giggle.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "wink": [
+      {
+        "clip": "wink",
+        "file": "animations/wink.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "shy": [
+      {
+        "clip": "shy",
+        "file": "animations/shy.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "sigh": [
+      {
+        "clip": "sigh",
+        "file": "animations/sigh.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "Posture": [
+      {
+        "clip": "Settle",
+        "file": "animations/Settle.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      },
+      {
+        "clip": "Aside",
+        "file": "animations/Aside.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      },
+      {
+        "clip": "Consider",
+        "file": "animations/Consider.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      },
+      {
+        "clip": "Lean",
+        "file": "animations/Lean.motion3.json",
+        "fade_in_time": 0.14,
+        "fade_out_time": 0.23
+      }
+    ],
+    "Idle": [
+      {
+        "clip": "Breathe",
+        "file": "animations/Breathe.motion3.json",
+        "fade_in_time": 0.13,
+        "fade_out_time": 0.2
+      }
+    ],
+    "Brighten": [
+      {
+        "clip": "Brighten",
+        "file": "animations/Brighten.motion3.json",
+        "fade_in_time": 0.24,
+        "fade_out_time": 0.31
+      }
+    ],
+    "Flustered": [
+      {
+        "clip": "Flustered",
+        "file": "animations/Flustered.motion3.json",
+        "fade_in_time": 0.12,
+        "fade_out_time": 0.29
+      }
+    ],
+    "Pleased": [
+      {
+        "clip": "Pleased",
+        "file": "animations/Pleased.motion3.json",
+        "fade_in_time": 0.12,
+        "fade_out_time": 0.29
+      }
+    ],
+    "UpHere": [
+      {
+        "clip": "UpHere",
+        "file": "animations/UpHere.motion3.json",
+        "fade_in_time": 0.22,
+        "fade_out_time": 0.36
+      }
+    ],
+    "OnePhoto": [
+      {
+        "clip": "OnePhoto",
+        "file": "animations/OnePhoto.motion3.json",
+        "fade_in_time": 0.22,
+        "fade_out_time": 0.36
+      }
+    ],
+    "NotReady": [
+      {
+        "clip": "NotReady",
+        "file": "animations/NotReady.motion3.json",
+        "fade_in_time": 0.22,
+        "fade_out_time": 0.36
+      }
+    ],
+    "InThePicture": [
+      {
+        "clip": "InThePicture",
+        "file": "animations/InThePicture.motion3.json",
+        "fade_in_time": 0.22,
+        "fade_out_time": 0.36
+      }
+    ]
+  },
+  "motion_files": {
+    "nod": {
+      "group": "nod",
+      "file": "animations/nod.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "nod2": {
+      "group": "nod",
+      "file": "animations/nod2.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "tilt": {
+      "group": "tilt",
+      "file": "animations/tilt.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "tilt2": {
+      "group": "tilt",
+      "file": "animations/tilt2.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "startle": {
+      "group": "startle",
+      "file": "animations/startle.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "startle2": {
+      "group": "startle",
+      "file": "animations/startle2.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "shake": {
+      "group": "shake",
+      "file": "animations/shake.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "hello": {
+      "group": "hello",
+      "file": "animations/hello.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "oh": {
+      "group": "oh",
+      "file": "animations/oh.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "notice": {
+      "group": "notice",
+      "file": "animations/notice.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "giggle": {
+      "group": "giggle",
+      "file": "animations/giggle.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "wink": {
+      "group": "wink",
+      "file": "animations/wink.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "shy": {
+      "group": "shy",
+      "file": "animations/shy.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "sigh": {
+      "group": "sigh",
+      "file": "animations/sigh.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "Settle": {
+      "group": "Posture",
+      "file": "animations/Settle.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "Aside": {
+      "group": "Posture",
+      "file": "animations/Aside.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "Consider": {
+      "group": "Posture",
+      "file": "animations/Consider.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "Lean": {
+      "group": "Posture",
+      "file": "animations/Lean.motion3.json",
+      "fade_in_time": 0.14,
+      "fade_out_time": 0.23
+    },
+    "Breathe": {
+      "group": "Idle",
+      "file": "animations/Breathe.motion3.json",
+      "fade_in_time": 0.13,
+      "fade_out_time": 0.2
+    },
+    "Brighten": {
+      "group": "Brighten",
+      "file": "animations/Brighten.motion3.json",
+      "fade_in_time": 0.24,
+      "fade_out_time": 0.31
+    },
+    "Flustered": {
+      "group": "Flustered",
+      "file": "animations/Flustered.motion3.json",
+      "fade_in_time": 0.12,
+      "fade_out_time": 0.29
+    },
+    "Pleased": {
+      "group": "Pleased",
+      "file": "animations/Pleased.motion3.json",
+      "fade_in_time": 0.12,
+      "fade_out_time": 0.29
+    },
+    "UpHere": {
+      "group": "UpHere",
+      "file": "animations/UpHere.motion3.json",
+      "fade_in_time": 0.22,
+      "fade_out_time": 0.36
+    },
+    "OnePhoto": {
+      "group": "OnePhoto",
+      "file": "animations/OnePhoto.motion3.json",
+      "fade_in_time": 0.22,
+      "fade_out_time": 0.36
+    },
+    "NotReady": {
+      "group": "NotReady",
+      "file": "animations/NotReady.motion3.json",
+      "fade_in_time": 0.22,
+      "fade_out_time": 0.36
+    },
+    "InThePicture": {
+      "group": "InThePicture",
+      "file": "animations/InThePicture.motion3.json",
+      "fade_in_time": 0.22,
+      "fade_out_time": 0.36
+    }
+  },
+  "parameters": {
+    "eye_blink": [
+      "ParamEyeLOpen",
+      "ParamEyeROpen"
+    ],
+    "lip_sync": [
+      "ParamMouthOpenY"
+    ]
+  },
+  "assistant_statuses": [
+    "idle",
+    "thinking",
+    "speaking",
+    "companion_game",
+    "hibernated"
+  ],
+  "perform_modes": [
+    "voice",
+    "bubble_only"
+  ],
+  "window_actions": [
+    "move_to_corner",
+    "hide_hibernate",
+    "restore_show",
+    "set_fps"
+  ],
+  "fps_options": [
+    30,
+    60
+  ],
+  "touch_areas": [
+    "head_pat",
+    "nose_boop",
+    "body_tap"
+  ],
+  "attachment_types": [
+    "screenshot",
+    "clipboard",
+    "file"
+  ],
+  "confirm_choices": [
+    "yes",
+    "no"
+  ],
+  "toggle_targets": [
+    "fps",
+    "tts_mode",
+    "proactive_screen"
+  ],
+  "tts_modes": [
+    "bubble_only",
+    "fish_audio",
+    "gpt_sovits"
+  ],
+  "event_types": {
+    "server_to_client": [
+      "assistant.state",
+      "assistant.perform",
+      "assistant.confirm_prompt",
+      "window.control"
+    ],
+    "client_to_server": [
+      "user.chat",
+      "user.touch",
+      "user.confirm_reply",
+      "system.toggle"
+    ]
+  }
+}

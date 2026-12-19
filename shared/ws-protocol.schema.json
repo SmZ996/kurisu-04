@@ -1,0 +1,595 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kurisu04.local/shared/ws-protocol.schema.json",
+  "title": "Kurisu 04 Local WebSocket Protocol",
+  "description": "Single source-of-truth message contract between apps/desktop and services/core over ws://127.0.0.1:18765/ws.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/assistantStateMessage"
+    },
+    {
+      "$ref": "#/$defs/assistantPerformMessage"
+    },
+    {
+      "$ref": "#/$defs/assistantConfirmPromptMessage"
+    },
+    {
+      "$ref": "#/$defs/windowControlMessage"
+    },
+    {
+      "$ref": "#/$defs/userChatMessage"
+    },
+    {
+      "$ref": "#/$defs/userTouchMessage"
+    },
+    {
+      "$ref": "#/$defs/userConfirmReplyMessage"
+    },
+    {
+      "$ref": "#/$defs/systemToggleMessage"
+    }
+  ],
+  "$defs": {
+    "expression": {
+      "type": "string",
+      "enum": [
+        "calm",
+        "pleased",
+        "thinking",
+        "annoyed",
+        "flustered",
+        "working",
+        "waiting",
+        "alert",
+        "soft",
+        "proud"
+      ],
+      "description": "Exact expression names from Kurisu04.model3.json (10 total)."
+    },
+    "motion": {
+      "type": "string",
+      "enum": [
+        "nod",
+        "nod2",
+        "tilt",
+        "tilt2",
+        "startle",
+        "startle2",
+        "shake",
+        "hello",
+        "oh",
+        "notice",
+        "giggle",
+        "wink",
+        "shy",
+        "sigh",
+        "Settle",
+        "Aside",
+        "Consider",
+        "Lean",
+        "Breathe",
+        "Brighten",
+        "Flustered",
+        "Pleased",
+        "UpHere",
+        "OnePhoto",
+        "NotReady",
+        "InThePicture"
+      ],
+      "description": "Exact motion clip stem names from Kurisu04.model3.json (26 total)."
+    },
+    "assistantStatus": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "thinking",
+        "speaking",
+        "companion_game",
+        "hibernated"
+      ]
+    },
+    "performMode": {
+      "type": "string",
+      "enum": [
+        "voice",
+        "bubble_only"
+      ]
+    },
+    "fpsOption": {
+      "type": "integer",
+      "enum": [
+        30,
+        60
+      ]
+    },
+    "ttsMode": {
+      "type": "string",
+      "enum": [
+        "bubble_only",
+        "fish_audio",
+        "gpt_sovits"
+      ]
+    },
+    "attachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "screenshot",
+            "clipboard",
+            "file"
+          ]
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Base64 payload (for screenshot/image/binary file) or plain text (for clipboard text/code)."
+        },
+        "mime_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "assistantStateMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "assistant.state"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "$ref": "#/$defs/assistantStatus"
+            }
+          }
+        }
+      }
+    },
+    "assistantPerformMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "assistant.perform"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "utterance_id",
+            "text_chunk",
+            "mode"
+          ],
+          "properties": {
+            "utterance_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "text_chunk": {
+              "type": "string"
+            },
+            "expression": {
+              "$ref": "#/$defs/expression"
+            },
+            "motion": {
+              "$ref": "#/$defs/motion"
+            },
+            "mode": {
+              "$ref": "#/$defs/performMode"
+            },
+            "audio_b64": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "audio_mime": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mouth_envelope": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0
+              }
+            },
+            "is_final": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "assistantConfirmPromptMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "assistant.confirm_prompt"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "prompt_id",
+            "app_name",
+            "text",
+            "yes_label",
+            "no_label",
+            "timeout_sec",
+            "default_choice"
+          ],
+          "properties": {
+            "prompt_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "app_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1
+            },
+            "yes_label": {
+              "type": "string",
+              "minLength": 1
+            },
+            "no_label": {
+              "type": "string",
+              "minLength": 1
+            },
+            "timeout_sec": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            },
+            "default_choice": {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "windowControlMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "window.control"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "move_to_corner",
+                "hide_hibernate",
+                "restore_show",
+                "set_fps"
+              ]
+            },
+            "fps": {
+              "$ref": "#/$defs/fpsOption"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "set_fps"
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              },
+              "then": {
+                "required": [
+                  "fps"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    "userChatMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "user.chat"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "attachments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/attachment"
+              }
+            }
+          }
+        }
+      }
+    },
+    "userTouchMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "user.touch"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "area"
+          ],
+          "properties": {
+            "area": {
+              "type": "string",
+              "enum": [
+                "head_pat",
+                "nose_boop",
+                "body_tap"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "userConfirmReplyMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "user.confirm_reply"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "prompt_id",
+            "choice",
+            "remember_for_app"
+          ],
+          "properties": {
+            "prompt_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "choice": {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no"
+              ]
+            },
+            "remember_for_app": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "systemToggleMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "payload"
+      ],
+      "properties": {
+        "type": {
+          "const": "system.toggle"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ts": {
+          "type": "number"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "target",
+            "value"
+          ],
+          "properties": {
+            "target": {
+              "type": "string",
+              "enum": [
+                "fps",
+                "tts_mode",
+                "proactive_screen"
+              ]
+            },
+            "value": {}
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "target": {
+                    "const": "fps"
+                  }
+                },
+                "required": [
+                  "target"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/fpsOption"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "target": {
+                    "const": "tts_mode"
+                  }
+                },
+                "required": [
+                  "target"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "$ref": "#/$defs/ttsMode"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "target": {
+                    "const": "proactive_screen"
+                  }
+                },
+                "required": [
+                  "target"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

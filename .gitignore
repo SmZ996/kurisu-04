@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Node / Electron
+node_modules/
+dist/
+out/
+release/
+*.tsbuildinfo
+
+# Secrets & local runtime config
+config/settings.toml
+config/persona.custom.json
+config/*.local.toml
+.env
+.env.*
+!.env.example
+
+# Local memory database & runtime data
+/data/
+/services/core/data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Local embedding / ML weight caches (anchored so app/models/ or src/models/ source dirs stay tracked)
+.cache/
+/models/
+/weights/
+*.onnx
+*.safetensors
+*.pt
+*.pth
+
+# Logs & OS artifacts
+/logs/
+*.log
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/

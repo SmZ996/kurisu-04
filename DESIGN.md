@@ -1,0 +1,152 @@
+# Kurisu 04 桌面助手 · 总设计案与运行时多模型协同架构（DESIGN）
+
+> **权威层级**：L1 总设计案（回答“做什么、为什么这样分工、系统边界与通信契约是什么”）  
+> **工程根目录**：`e:\Makise Kurisu`  
+> **模型资产基底**：[`Linaqruf/kurisu-04`](https://github.com/Linaqruf/kurisu-04)（牧濑红莉栖免费全身 Live2D 模型 · 4K 贴图 / 10 表情 / 26 动作 / 标准眨眼与口型参数）  
+> **架构借鉴来源**：本机 MaiBot 装置（`ModelTaskConfig` 多模型槽位、`maisaka` 推理/工具压缩引擎、`A_memorix` 长期记忆、`desktop_pet/screen.py` 差分看屏）
+
+---
+
+## 1. 项目定位与首版四象限合同（First-Version Contract）
+
+### 1.1 一句话目标
+在 Windows 独显台式机上，构建一个基于 **Electron 透明置顶窗 + Python 本地核心服务** 的牧濑红莉栖（“Amadeus”形态）桌面陪伴助手：具备 **30/60fps Live2D 交互**、**运行时多模型协同大脑**、**本地 `bge-m3` 四层长期记忆**、**Fish Audio / GPT-SoVITS 语音与纯气泡字幕无感降级**，以及**带全屏游戏“自然询问陪玩/暂退”机制的主被动桌面感知**。
+
+### 1.2 四象限范围切分
+
+| 象限 | 包含范围 | 说明 |
+| :--- | :--- | :--- |
+| **Core Spine（核心骨架）** | Electron 透明无边框置顶窗 + 像素级鼠标穿透 + 全局视线跟随 + 30/60fps 物理步长归一化 + 人物上方不抢焦点悬浮气泡 + Python 本地 WebSocket 核心服务 | 一切上层能力赖以运行的底座 |
+| **First Playable（首个闭环可玩版 · Phase 0~2）** | 桌宠在桌面活起来 + 悬浮输入框/快捷键文字对话 + 5 槽位多模型 API 路由首通（DeepSeek-V3 + Gemini 在线接口）+ 情绪/动作三层平滑联动 + 本地 `bge-m3` 四层记忆读写 + 纯气泡字幕闭环 + 手动截屏/剪贴板被动问答 | 不依赖外部 TTS 服务即可完整对话、看图、记事并展现角色神态 |
+| **Growth Tracks（既定扩展 · Phase 3~4）** | ① Fish Audio / GPT-SoVITS 流式语音与 `ParamMouthOpenY` 口型同步（含失败自动降级气泡）；② 后台内存差分 + 时间线拼图主动看屏；③ 全屏游戏/专注任务“自然询问 → 陪玩 / 安静暂退（退出自动回归）”状态机；④ 番茄钟/待办提醒 | 在首版底座稳固后按模块逐层挂载 |
+| **Parking Lot（暂存池 · 预留接口先不做）** | **STT 随时语音唤醒与实时语音对话**（本期仅在协议与后端保留 `STTProvider` 抽象接口与事件桩，不引入麦克风常驻监听与回声消除）；多角色皮肤热切换；插件市场 | 防止首轮开发范围递归膨胀 |
+
+---
+
+## 2. 运行时多模型协同大脑架构（核心重点）
+
+### 2.1 为什么要改进传统的“规划 → 识图 → 回复 → 整合”串行流水线？
+
+在剖析本机 MaiBot 的 `ModelTaskConfig`（拆分了 `planner`、`replyer`、`vlm`、`memory`、`utils`、`fast_model`、`embedding`、`tts`）与 `maisaka` 引擎后，可以发现桌面助手与群聊机器人有一个本质差异：**桌宠对“首字响应速度”和“画面细节直觉”极其敏感**。
+
+如果每次交互都机械地串行调用 **规划模型 → 识图模型 → 回复模型 → 整合模型**：
+1. **延迟叠加灾难**：一句普通闲聊经过 2~3 次 API 往返，要等 4~6 秒角色才张嘴，陪伴感会严重受损。
+2. **视觉二手失真**：看游戏画面时，先让视觉模型转成文字描述、再交给纯文本模型吐槽，既多等一轮，又容易漏掉 UI 角落残血、滑稽动作等画面直觉。
+3. **人设上下文污染**：长工具返回（如几千字剪贴板）直接塞进回复模型历史，会冲淡角色语气并拉高账单（MaiBot 专门设计了 `tool_result_condenser.py` 用独立无状态小模型做结果压缩来解决此坑）。
+
+### 2.2 更优解：「快慢双轨 + 5 职能槽位（Role Slots）」协同架构
+
+我们将运行时大脑拆为 **5 个解耦的职能模型槽位**（配置文件中可自由绑定任意服务商模型，支持超时自动回退），并通过 **3 条实时短路通道 + 1 条后台异步通道** 协同运转：
+
+```mermaid
+flowchart TD
+    Input["输入事件 (闲聊 / 带图提问 / 复杂工具指令 / 定时截屏拼图 / 全屏游戏触发)"] --> Dispatch["本地轻量分流器 (规则 + 意图特征 + 本地 bge-m3 记忆预取)"]
+
+    subgraph Realtime["实时响应轨 (按场景短路直达，拒绝无谓串行)"]
+        direction TB
+        FastChat["通道 1: 纯文本快聊 (占日常 70%)\n直接由【槽位 C: Persona Replyer】流式回复"]
+        VisualDirect["通道 2: 视觉直觉快反 (游戏陪玩吐槽 / 后台看屏)\n先过【槽位 A: Fast Gate】判意愿 ->【槽位 B: Visual Mind】看图一步出角色短吐槽"]
+        AgentLoop["通道 3: 复杂任务与深层工具链 (查改待办 / 剪贴板长文 / 多步检索)\n【槽位 D: Tool Planner】规划调工具 ->【槽位 A: Fast Condenser】压缩长结果 ->【槽位 C: Persona Replyer】角色化表达"]
+    end
+
+    Dispatch -->|"普通对话 + Top-K 记忆"| FastChat
+    Dispatch -->|"定时看屏 / 游戏画面"| VisualDirect
+    Dispatch -->|"含工具意图 / 复杂图文分析"| AgentLoop
+
+    FastChat --> Output["结构化流式输出: 台词分句 + [exp:表情][motion:动作]"]
+    VisualDirect --> Output
+    AgentLoop --> Output
+
+    Output --> RenderTTS["前端气泡字幕 / Fish Audio / GPT-SoVITS 口型同步"]
+
+    subgraph AsyncTrack["后台异步慢轨 (0 阻塞对话延迟)"]
+        IdleCheck["会话空闲触发器 (对话静默 3 分钟 / 陪玩结束)"] --> Archivist["【槽位 E: Memory Archivist】\n归纳情景 Episode / 抽取去重 Fact / 更新用户画像 Profile"]
+        Archivist --> LocalEmbed["【本地 bge-m3 Embedding】\n1024 维向量化 + SQLite FTS5 落库 + 半衰期权重刷新"]
+    end
+
+    Output -.->|"写入短期工作记忆缓冲"| IdleCheck
+```
+
+### 2.3 五大职能槽位职责与推荐模型绑定表
+
+| 槽位代号 | 职能名称 | 具体负责的工作 | 推荐绑定模型（在线优先 + 本地嵌入） | 备选 / 回退策略 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Slot A** | **`Fast Gate & Condenser`**<br>（极速门卫与浓缩器） | 1. 判断模糊输入是否需要唤醒重型 `Tool Planner`；<br>2. 借鉴 MaiBot `tool_result_condenser`：把超过 1500 字的工具原始返回/网页/剪贴板浓缩为 500 字内干净结论（不继承父历史，省 Token）；<br>3. 主动看屏前的轻量发言价值初筛。 | **`Gemini 2.5 Flash-Lite`** 或 **`DeepSeek-V3`**（`max_tokens=512`, `temperature=0.1`） | 超时 5s 直接回退默认规则放行 |
+| **Slot B** | **`Visual Mind`**<br>（多模态视觉感知槽） | 1. 解析后台定时截屏的 1~6 帧时间线网格拼图；<br>2. **游戏陪玩模式直出**：挂载精简红莉栖人设，直接看游戏画面一步输出“简短同伴吐槽 + 表情动作标签”，免去二次传话；<br>3. 手动截屏问答（报错排查、UI/图表解读）。 | **`Gemini 2.5 Flash`**（主力，看图快准省） / 复杂图纸可切 **`Gemini Pro`** | 遇黑屏保护帧本地直接拦截，不发 API |
+| **Slot C** | **`Persona Replyer`**<br>（核心人设表达灵魂槽） | 1. 承担日常主力聊天与情感陪伴，严守牧濑红莉栖 / Amadeus 语言质感；<br>2. 全屏游戏/专注程序启动时，生成极其自然的“要不要我继续陪你”询问台词；<br>3. 接收 `Tool Planner` 的执行结论，转化为角色口吻输出，并附带 `[exp:...][motion:...]` 标签。 | **`DeepSeek-V3`**（主力，中文角色对白自然、缓存命中极便宜） | 回退至 **`Gemini 2.5 Flash / Pro`** |
+| **Slot D** | **`Tool Planner`**<br>（规划与工具编排槽） | 1. **按需唤醒**：仅在涉及系统工具（番茄钟、待办增删、主动深搜历史情景记忆、文件/剪贴板处理）时启动；<br>2. 执行 Function Calling 循环，汇总证据后交 `Slot C` 开口（若工具很简单如“定个 25 分钟番茄钟”，也可输出结构化结果一步合成回复）。 | **`DeepSeek-V3`**（开启严格 Tool Call）或 **`Gemini Pro`** | 连续 2 轮工具失败立即止损，交 `Slot C` 如实告知用户 |
+| **Slot E** | **`Memory Archivist` + `Embedder`**<br>（后台记忆整合与嵌入槽） | 1. **纯后台异步**：在对话空闲期阅读短期对话缓冲，提炼 **情景摘要（Episode）**、去重 **客观事实（Fact）**、带证据更新 **用户画像（Profile）**；<br>2. 调用**本地 `bge-m3`** 生成 1024 维归一化向量，写入向量表与 SQLite FTS5，重算半衰期保留强度。 | 归纳 LLM：**`DeepSeek-V3`**（低温度 `0.2` 结构化 JSON 抽取）<br>向量化：**本地 `bge-m3`**（ONNX/PyTorch，游戏陪玩时可自动切 CPU 零显存模式） | 本地 `bge-m3` 未就绪时可选回退 Gemini Embedding（须维度隔离） |
+
+> **关键防呆借鉴（来自 MaiBot `desktop_pet/service.py`）**：  
+> 引入 `MAX_UNANSWERED_PROACTIVE_WAKES = 2` 与 `PROACTIVE_SILENCE_SECONDS = 1200`——后台主动看屏如果连续搭话 **2 次**你都没有任何互动回应（说明你在专心做事不想理人），主动搭话自动进入 **20 分钟安静期**，绝不变成烦人的碎碎念机器。
+
+---
+
+## 3. 工程目录物理隔离设计（为碳基米统筹 × 氖基米 × 氦基米并行开发量身定制）
+
+为了在 Antigravity 宿主内形成**「主管统筹审核 + 前后端双主力并行开发」**的清晰协作闭环：
+- **碳基米（Gemini 4 Carbon · 项目主管 / 统筹 / 审核 / 验收）**：负责全局架构与契约把关、派单调度、代码质量与三大工程红线审查（模型署名、零 GPL 污染、零焦点抢夺/零截图落盘），以及主持各阶段验收门（Phase Gate）。
+- **氖基米（Gemini 4 Neon · 前端渲染主力）**：擅长 Electron 桌面窗口、WebGL Live2D 渲染与前端交互动效，专职负责桌面端表现层。
+- **氦基米（Gemini Helium · 后端算法主力，接替原计划中 DeepSeek 的开发职责）**：负责 Python 异步核心服务、契约与配置模板、SQLite/本地向量记忆算法、看屏图像管线、多模型路由器实现与 TTS 接口适配。
+
+> **开发期模型 vs. 运行时 API 边界说明**：开发期写代码的工作已全部由**氦基米（Gemini Helium）**接替 DeepSeek；而上文第 2 节**红莉栖程序运行时大脑**通过网络调用的外部在线对话 API（`DeepSeek-V3` + `Gemini 2.5 Flash / Pro`）属于软件运行期配置，保持原设计不变。
+
+工程目录采用**前后端彻底物理隔离 + 单一协议文件对齐**：
+
+```text
+e:\Makise Kurisu\
+├── DESIGN.md                       # [权威 L1] 本总设计案与运行时多模型架构（碳基米维护与把关）
+├── BLUEPRINT.md                    # [权威 L2] 分阶段执行蓝图与碳基米统筹 · 氖基米 / 氦基米派单验收手册
+├── NEXT.md                         # [权威 L3] 唯一进度事实源与跨模型交接指针
+├── config\
+│   └── settings.example.toml       # 统一配置模板（模型槽位、FPS、TTS、游戏名单、记忆参数）
+├── shared\
+│   └── ws-protocol.schema.json     # [前后端唯一契约] 本地 WebSocket 消息格式与动作/表情枚举
+├── assets\
+│   └── model\Kurisu04\             # 存放 Linaqruf/kurisu-04 模型资产（保留 LICENSE.md 署名）
+├── apps\
+│   └── desktop\                    # 【主要由氖基米 Neon 负责】Electron + WebGL2 Live2D + 气泡/输入 UI
+│       ├── package.json
+│       ├── src\main\               # Electron 主进程：透明置顶窗、动态穿透、全局鼠标/快捷键、托盘
+│       ├── src\preload\            # 安全 IPC 桥接
+│       └── src\renderer\           # Live2D 渲染器(30/60fps)、三层动画机、悬浮气泡字幕、轻量确认条
+└── services\
+    └── core\                       # 【主要由氦基米 Helium 负责】Python 本地核心后端 (FastAPI / WebSocket)
+        ├── pyproject.toml
+        ├── app\
+        │   ├── server.py           # 本地 WebSocket 网关与生命周期管理
+        │   ├── router\             # 5 槽位多模型协同路由器 (DeepSeek / Gemini / 回退与超时)
+        │   ├── memory\             # 四层记忆引擎 (SQLite FTS5 + 本地 bge-m3 + 半衰期衰减)
+        │   ├── perception\         # 内存差分截屏、6 帧拼图、Win32 全屏游戏/专注监测与陪玩状态机
+        │   ├── tts\                # Fish Audio / GPT-SoVITS 流式合成 + 音量包络 + 气泡降级控制
+        │   ├── stt\                # STTProvider 抽象接口预留桩 (本期不实现具体引擎)
+        │   └── tools\              # 番茄钟、待办、剪贴板、文件摘要工具集
+        └── tests\                  # 后端纯逻辑单元测试 (记忆衰减、差分截屏、协议校验、路由回退)
+```
+
+---
+
+## 4. 前后端唯一通信契约草案（本地 WebSocket：`ws://127.0.0.1:18765/ws`）
+
+只要 `apps/desktop` 和 `services/core` 严格遵守以下最小事件协议，两个模型写代码时就能各自用 Mock 独立验证，联调一次即通：
+
+### 4.1 后端 → 前端（驱动角色演出、气泡、语音与询问）
+- `assistant.state`：`{ "status": "idle" | "thinking" | "speaking" | "companion_game" | "hibernated" }`
+- `assistant.perform`：`{ "utterance_id": "u1", "text_chunk": "看你打开游戏了，", "expression": "soft", "motion": "tilt", "mode": "voice" | "bubble_only", "audio_b64": "...", "mouth_envelope": [0.0, 0.4, 0.8, ...] }`
+- `assistant.confirm_prompt`（全屏游戏/专注陪同自然询问，前端渲染不抢焦点气泡）：
+  `{ "prompt_id": "p1", "app_name": "ELDEN RING", "text": "要在旁边一起看你玩吗？嫌挡视线我就先退下。", "yes_label": "[F8] 一起玩", "no_label": "[F9] 先去休息", "timeout_sec": 20, "default_choice": "no" }`
+- `window.control`：`{ "action": "move_to_corner" | "hide_hibernate" | "restore_show" | "set_fps", "fps": 30 | 60 }`
+
+### 4.2 前端 → 后端（上报交互、被动提问与确认结果）
+- `user.chat`：`{ "text": "...", "attachments": [{ "type": "screenshot" | "clipboard" | "file", "data": "..." }] }`
+- `user.touch`：`{ "area": "head_pat" | "nose_boop" | "body_tap" }`
+- `user.confirm_reply`：`{ "prompt_id": "p1", "choice": "yes" | "no", "remember_for_app": false }`
+- `system.toggle`：`{ "target": "fps" | "tts_mode" | "proactive_screen", "value": "..." }`
+
+---
+
+## 5. 合规、许可与工程红线
+
+1. **模型署名与非商用红线**：`assets/model/Kurisu04/` 必须完整保留原作者 `LICENSE.md` 与署名 `Kurisu 04 by @linaqruf_ × Astra · STEINS;GATE fan model`，严禁任何形式的售卖或付费捆绑。
+2. **代码许可证洁净度**：本机 MaiBot 的 `A_memorix` 带有 GPL 协议声明；本工程仅参考其分层记忆、双路检索、半衰期公式与缩略图差分思想，**所有 Python 与前端代码必须从零独立编写，严禁直接复制粘贴 MaiBot 源码文件**。
+3. **游戏焦点与隐私红线**：全屏游戏弹窗与桌宠气泡严禁抢夺前台窗口键鼠焦点（`focusable: false` + 全局快捷键响应）；后台定时截屏全程在内存 `BytesIO` 处理，绝不向磁盘写入偷偷保存的屏幕截图，且命中隐私黑名单窗口时立即跳过。

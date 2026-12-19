@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title></title>
+  </head>
+  <body>
+    <div id="input-root">
+      <div class="input-card" id="input-card">
+        <div class="input-top-bar">
+          <span class="input-drag-grip" title="按住此处可拖动输入框">对话输入（Esc 或点外部空白收起）</span>
+          <button type="button" id="btn-close-input" class="input-close-btn" title="收起输入框 (Esc)">×</button>
+        </div>
+        <div class="attachment-strip hidden" id="attachment-strip"></div>
+        <textarea
+          id="chat-textarea"
+          class="chat-textarea"
+          rows="2"
+          placeholder="和红莉栖说点什么…"
+          autocomplete="off"
+          spellcheck="false"
+        ></textarea>
+        <div class="input-toolbar">
+          <div class="toolbar-left">
+            <button type="button" id="btn-screenshot" class="tool-btn">截图</button>
+            <button type="button" id="btn-clipboard" class="tool-btn">剪贴板</button>
+            <span id="status-hint" class="status-hint"></span>
+          </div>
+          <div class="toolbar-right">
+            <button type="button" id="btn-cancel-input" class="tool-btn">取消</button>
+            <button type="button" id="btn-send" class="send-btn" disabled>发送</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/renderer/input/inputMain.ts"></script>
+  </body>
+</html>

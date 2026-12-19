@@ -1,0 +1,273 @@
+# Kurisu 04 Desktop Assistant - Example Configuration
+# Copy this file to `config/settings.toml` (git-ignored) and fill in your API keys / local paths.
+
+[server]
+host = "127.0.0.1"
+port = 18765
+ws_path = "/ws"
+log_level = "INFO"
+
+[render]
+# Allowed: 30 | 60
+fps = 60
+initial_scale = 1.0
+min_scale = 0.5
+max_scale = 2.0
+# Default screen anchor position ("bottom_right" | "bottom_left" | "top_right" | "top_left")
+default_anchor = "bottom_right"
+margin_x = 32
+margin_y = 24
+# Edge safe corner used when entering companion_game mode
+companion_anchor = "bottom_right"
+companion_scale = 0.72
+always_on_top_level = "screen-saver"
+mouse_tracking = true
+# Show bubble subtitle while voice audio is playing
+show_bubble_with_voice = true
+
+[shortcuts]
+toggle_input = "Alt+Space"
+confirm_yes = "F8"
+confirm_no = "F9"
+restore_assistant = "Ctrl+Alt+K"
+
+[models.providers.deepseek]
+kind = "openai_compatible"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+api_key = ""
+
+[models.providers.gemini]
+kind = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+api_key_env = "GEMINI_API_KEY"
+api_key = ""
+
+# Unified Primary Interface (editable via Tray -> "API 与模型分工设置…")
+# When `base_url`, `api_key`, and `model` are configured here, this primary model automatically
+# handles all 5 functional slots unless a specific slot override is filled in below!
+[models.primary]
+kind = "openai_compatible"
+base_url = ""
+api_key = ""
+model = ""
+
+# Optional Secondary Interface (for cross-provider mixing, e.g. DeepSeek + Gemini)
+[models.secondary]
+enabled = false
+kind = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+api_key = ""
+
+# Optional per-slot model overrides (leave `model = ""` to let `[models.primary].model` handle it)
+[models.slot_overrides.persona_replyer]
+source = "primary"
+model = ""
+
+[models.slot_overrides.visual_mind]
+source = "primary"
+model = ""
+
+[models.slot_overrides.fast_gate]
+source = "primary"
+model = ""
+
+[models.slot_overrides.tool_planner]
+source = "primary"
+model = ""
+
+[models.slot_overrides.memory_archivist]
+source = "primary"
+model = ""
+
+# 5-slot runtime collaborative brain (see DESIGN.md §2.3)
+# Note: `max_tokens` reserves headroom for Gemini 3.x/4.x internal thinking tokens so visible replies aren't truncated.
+[models.slots.fast_gate]
+provider = "gemini"
+model = "gemini-2.5-flash-lite"
+temperature = 0.1
+max_tokens = 1536
+timeout_sec = 30.0
+# Condense tool / clipboard results exceeding this char count down to <= condense_target_chars
+condense_trigger_chars = 1500
+condense_target_chars = 500
+fallback = [
+  { provider = "deepseek", model = "deepseek-chat" },
+]
+
+[models.slots.visual_mind]
+provider = "gemini"
+model = "gemini-2.5-flash"
+temperature = 0.6
+max_tokens = 2048
+timeout_sec = 65.0
+fallback = [
+  { provider = "gemini", model = "gemini-2.5-pro" },
+]
+
+[models.slots.persona_replyer]
+provider = "deepseek"
+model = "deepseek-chat"
+temperature = 0.8
+max_tokens = 2048
+timeout_sec = 60.0
+fallback = [
+  { provider = "gemini", model = "gemini-2.5-flash" },
+  { provider = "gemini", model = "gemini-2.5-pro" },
+]
+
+[models.slots.tool_planner]
+provider = "deepseek"
+model = "deepseek-chat"
+temperature = 0.2
+max_tokens = 2048
+timeout_sec = 60.0
+max_tool_rounds = 2
+fallback = [
+  { provider = "gemini", model = "gemini-2.5-pro" },
+]
+
+[models.slots.memory_archivist]
+provider = "deepseek"
+model = "deepseek-chat"
+temperature = 0.2
+max_tokens = 3072
+timeout_sec = 75.0
+idle_trigger_seconds = 180
+fallback = [
+  { provider = "gemini", model = "gemini-2.5-flash" },
+]
+
+[embedding]
+# Primary local embedding model (locked dimension check: 1024)
+provider = "local_bge_m3"
+model_name = "BAAI/bge-m3"
+# Local Ollama embedding service (auto-detects `bge-m3` / `bge-m3:567m`, zero extra Python ML deps)
+ollama_enabled = true
+ollama_base_url = "http://127.0.0.1:11434"
+ollama_model = "bge-m3"
+# Optional HuggingFace / ONNX local folder override
+local_path = ""
+# Allowed: "auto" | "cuda" | "cpu_onnx"
+device = "auto"
+# Automatically switch to CPU / zero-VRAM mode during companion_game
+game_mode_device = "cpu_onnx"
+dimension = 1024
+lru_cache_size = 512
+
+[embedding.fallback_api]
+enabled = false
+provider = "gemini"
+model = "text-embedding-004"
+# Dimension isolation guard: must match or live in a separate vector namespace
+dimension = 768
+api_key_env = "GEMINI_API_KEY"
+api_key = ""
+
+[memory]
+# Default bge-m3 gate: only start long-term memory when local bge-m3 is detected on this computer.
+# If absent, memory stays inactive and Kurisu performs realtime chat/banter only.
+require_local_bge_m3 = true
+db_path = "data/kurisu_memory.db"
+top_k_episodes = 4
+top_k_facts = 6
+bm25_weight = 0.45
+vector_weight = 0.55
+# Half-life decay parameters (days)
+episode_half_life_days = 14.0
+fact_half_life_days = 60.0
+reinforce_boost = 0.35
+freeze_threshold = 0.12
+dedup_similarity_threshold = 0.90
+
+[tts]
+# Allowed: "bubble_only" | "fish_audio" | "gpt_sovits"
+# Default is "bubble_only" (TTS off by default; players enable & choose engine in Settings -> 语音与听觉)
+mode = "bubble_only"
+preferred_engine = "fish_audio"
+# Allowed: "ja" (Japanese voice + Chinese subtitle, recommended) | "zh" (speak Chinese directly)
+voice_language = "ja"
+first_chunk_timeout_sec = 4.0
+fallback_to_bubble_on_error = true
+mouth_envelope_hz = 30
+
+[tts.fish_audio]
+base_url = "https://api.fish.audio/v1/tts"
+api_key_env = "FISH_AUDIO_API_KEY"
+api_key = ""
+# Explicit model header prevents silent paid-tier billing (HTTP 402 on zero-credit accounts)
+model = "s2.1-pro-free"
+# Top-rated Makise Kurisu community voice on Fish Audio (replaceable in Settings -> 语音与听觉)
+reference_id = "8750a78673b44b568c08e23eebcea67e"
+format = "mp3"
+latency = "balanced"
+# Optional dedicated HTTP proxy (e.g. "http://127.0.0.1:7897") used only for Fish Audio
+proxy_url = ""
+
+[tts.gpt_sovits]
+base_url = "http://127.0.0.1:9880"
+endpoint = "/tts"
+default_ref_audio_path = ""
+default_prompt_text = ""
+prompt_lang = "ja"
+text_lang = "zh"
+media_type = "wav"
+gpt_weights_path = ""
+sovits_weights_path = ""
+# Optional expression -> reference audio mapping (falls back to default_ref_audio_path)
+[tts.gpt_sovits.emotion_refs]
+
+[stt]
+# Player-selectable toggle (reserved in Phase 3-4: never opens microphone until STT module is activated)
+enabled = false
+provider = "disabled"
+
+[perception]
+proactive_screen_enabled = false
+# Capture & diff pipeline (in-memory BytesIO only; NEVER written to disk)
+sample_interval_sec = 10.0
+thumbnail_width = 320
+thumbnail_height = 180
+diff_threshold = 0.06
+black_frame_luma_max = 6.0
+white_frame_luma_min = 249.0
+timeline_max_frames = 6
+min_changed_frames_to_send = 3
+send_cooldown_sec = 90.0
+# Anti-annoyance silence guard (DESIGN.md §2.3)
+max_unanswered_proactive_wakes = 2
+proactive_silence_seconds = 1200
+
+# Process/window title substring blacklist (case-insensitive) - skipped without capturing
+privacy_window_blacklist = [
+  "1password",
+  "bitwarden",
+  "keepass",
+  "lastpass",
+  "bank",
+  "alipay",
+  "wechat pay",
+  "credential",
+  "password",
+]
+
+# Fullscreen game / focus mode detection rules
+fullscreen_check_enabled = true
+fullscreen_debounce_sec = 4.0
+confirm_prompt_timeout_sec = 20
+confirm_default_choice = "no"
+# Additional process names (lowercase) treated as focus / game apps even when windowed
+focus_app_processes = [
+  "eldenring.exe",
+  "cyberpunk2077.exe",
+  "genshinimpact.exe",
+  "starrail.exe",
+]
+# Process names (lowercase) always ignored by fullscreen game prompt
+fullscreen_ignore_processes = [
+  "explorer.exe",
+  "dwm.exe",
+  "searchhost.exe",
+  "shellexperiencehost.exe",
+  "applicationframehost.exe",
+]

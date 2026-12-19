@@ -1,0 +1,27 @@
+{
+  "name": "kurisu04-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kurisu 04 Desktop Companion (Electron + WebGL2 Cubism 5 Live2D + Non-intrusive Bubble UI)",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "fetch:cubism": "node scripts/fetch-cubism-core.mjs",
+    "build:main": "tsc -p tsconfig.main.json",
+    "build:renderer": "vite build",
+    "build": "npm run build:main && npm run build:renderer",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "test": "vitest run",
+    "dev:renderer": "vite",
+    "start": "npm run build && electron .",
+    "smoke": "electron . --smoke-test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "ajv": "^8.17.1",
+    "electron": "^35.1.5",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2",
+    "vitest": "^3.0.9"
+  }
+}
