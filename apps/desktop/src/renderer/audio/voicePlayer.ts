@@ -212,6 +212,13 @@ export class StreamingVoicePlayer {
     return this.playing;
   }
 
+  /**
+   * Returns true while decoding, actively playing, or holding queued voice chunks.
+   */
+  hasActiveOrPendingSpeech(): boolean {
+    return this.processing || this.playing || this.queueCtrl.pendingCount > 0;
+  }
+
   getActiveUtteranceId(): string | null {
     return this.queueCtrl.currentUtteranceId;
   }

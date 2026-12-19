@@ -20,6 +20,7 @@ export interface MockPanelOptions {
   onInjectServerMessage: (msg: ServerToClientMessage) => void;
   onSetFps: (fps: FpsOption) => void;
   onToggleLock: () => void;
+  onToggleProactiveScreen: () => void;
   onResetView: () => void;
   onClose: () => void;
 }
@@ -28,6 +29,7 @@ export class MockDebugPanel {
   private readonly root: HTMLDivElement;
   private readonly wsBadgeEl: HTMLSpanElement;
   private readonly fpsBadgeEl: HTMLSpanElement;
+  private readonly proactiveBtn: HTMLButtonElement;
   private readonly logEl: HTMLDivElement;
   private expIndex = 0;
   private motionIndex = 0;
@@ -138,11 +140,31 @@ export class MockDebugPanel {
     });
     presetRow.append(streamBtn, voiceBtn, confirmBtn, thinkBtn);
 
+    // Phase 4 perception & companion/hibernate drill row
+    const perceptionRow = document.createElement('div');
+    perceptionRow.className = 'mock-row';
+    this.proactiveBtn = this.makeButton('主动看屏：关', () =>
+      this.options.onToggleProactiveScreen()
+    );
+    const companionBtn = this.makeButton('陪玩演练', () => {
+      this.options.onInjectServerMessage({
+        type: 'assistant.state',
+        payload: { status: 'companion_game' }
+      });
+    });
+    const hibernateBtn = this.makeButton('休眠演练', () => {
+      this.options.onInjectServerMessage({
+        type: 'assistant.state',
+        payload: { status: 'hibernated' }
+      });
+    });
+    perceptionRow.append(this.proactiveBtn, companionBtn, hibernateBtn);
+
     this.logEl = document.createElement('div');
     this.logEl.className = 'mock-log';
-    this.logEl.textContent = 'Ready · 右键托盘可随时显隐本面板';
+    this.logEl.textContent = '就绪 · 右键托盘可随时显隐本面板';
 
-    this.root.append(header, fpsRow, expRow, motionRow, presetRow, this.logEl);
+    this.root.append(header, fpsRow, expRow, motionRow, presetRow, perceptionRow, this.logEl);
     options.container.appendChild(this.root);
   }
 
@@ -348,6 +370,10 @@ export class MockDebugPanel {
 
   updateFps(targetFps: FpsOption, actualFps: number): void {
     this.fpsBadgeEl.textContent = `${actualFps || targetFps}/${targetFps} FPS`;
+  }
+
+  updateProactiveScreen(enabled: boolean): void {
+    this.proactiveBtn.textContent = enabled ? '主动看屏：开' : '主动看屏：关';
   }
 
   log(line: string): void {

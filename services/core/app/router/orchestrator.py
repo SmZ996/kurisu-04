@@ -14,8 +14,11 @@ from typing import Any
 
 from app.config import RuntimeConfigStore
 from app.prompts.kurisu import (
+    build_confirm_prompt_text,
     build_fast_condenser_prompt,
+    build_fullscreen_confirm_llm_prompt,
     build_persona_replyer_prompt,
+    build_proactive_screen_prompt,
     build_tool_planner_prompt,
     build_visual_mind_prompt,
     get_all_slots_failed_reply,
@@ -56,7 +59,13 @@ _DATA_URI_RE = re.compile(r"^data:(?P<mime>image/[a-zA-Z0-9.+-]+);base64,(?P<dat
 # Lightweight intent cues to avoid waking heavy Slot D on ordinary daily chat (~70%).
 _TOOL_INTENT_RE = re.compile(
     r"(几点|什么时间|现在时间|今天几号|星期几|日期|运行状态|当前状态|"
-    r"多少\s*fps|当前帧率|tts\s*模式|主动看屏开关|待办|清单|todo|番茄钟|提醒我)",
+    r"多少\s*fps|当前帧率|tts\s*模式|主动看屏开关|"
+    r"待办|代办|清单|备忘|todo|记一下|记一条|加一条|添加.*任务|完成.*任务|删.*任务|"
+    r"番茄钟|倒计时|定时器|定时|计时|计个时|闹钟|"
+    r"(?:\d+|半|一|二|两|三|四|五|六|七|八|九|十|十五|二十|二十五|三十|四十|四十五|五十|六十)\s*(?:秒|分钟?|小时|钟头)后?|"
+    r"半小时|一刻钟|到点|时间到了|"
+    r"提醒我|叫我|喊我|催我|叫醒我|取消提醒|取消定时|取消番茄钟|取消闹钟|停掉计时|"
+    r"还剩多久|还剩几分钟|剩多少时间|还有多久)",
     re.IGNORECASE,
 )
 
@@ -115,6 +124,15 @@ class RouteResult:
 
 
 @dataclass
+class ProactiveReply:
+    text: str = ""
+    spoken_text: str | None = None
+    expression: str | None = None
+    motion: str | None = None
+    silent: bool = False
+
+
+@dataclass
 class _TurnRecord:
     user: str
     assistant: str
@@ -149,6 +167,164 @@ class MultiModelRouter:
     def set_memory_provider(self, provider: MemoryContextProvider) -> None:
         """Mount WP-2.2 four-layer memory engine seamlessly without touching router logic."""
         self.memory_provider = provider
+
+    def set_tool_registry(self, registry: ToolRegistry) -> None:
+        """Mount Phase 4 productivity ToolRegistry cleanly."""
+        self.tool_registry = registry
+
+    def record_proactive_turn(self, note: str, assistant_text: str) -> None:
+        """Append proactive chatter to Layer 0 RAM history ONLY (never long-term SQLite)."""
+        if assistant_text.strip():
+            self._history.append(_TurnRecord(user=note, assistant=assistant_text.strip()))
+
+    async def emit_single_perform(
+        self,
+        text: str,
+        *,
+        spoken_text: str | None = None,
+        expression: str | None = None,
+        motion: str | None = None,
+        utterance_id: str | None = None,
+    ) -> AssistantPerformMessage:
+        """Build a single TTS-or-bubble `assistant.perform` frame using live `tts_service`."""
+        utt_id = utterance_id or _new_id("sys")
+        mode = "bubble_only"
+        audio_b64: str | None = None
+        audio_mime: str | None = None
+        mouth_envelope: list[float] | None = None
+
+        if self.tts_service.active_mode() != "bubble_only":
+            tts_cfg = self.config.get_tts_config()
+            voice_lang = str(tts_cfg.get("voice_language") or "ja").strip().lower()
+            if voice_lang == "ja":
+                if spoken_text and spoken_text.strip():
+                    voice_line = spoken_text.strip()
+                elif not clean_spoken_text(text):
+                    voice_line = ""
+                elif any("\u3040" <= ch <= "\u30ff" for ch in text) or not any(
+                    "\u4e00" <= ch <= "\u9fff" for ch in text
+                ):
+                    voice_line = clean_spoken_text(text)
+                else:
+                    voice_line = await self._translate_line_to_kurisu_ja(text.strip())
+            else:
+                voice_line = clean_spoken_text(text) or (spoken_text or "").strip()
+
+            if voice_line:
+                tts_res = await self.tts_service.synthesize_chunk(
+                    voice_line,
+                    expression=expression,
+                )
+                if tts_res.is_voice:
+                    mode = "voice"
+                    audio_b64 = tts_res.audio_b64
+                    audio_mime = tts_res.audio_mime
+                    mouth_envelope = tts_res.mouth_envelope
+
+        return AssistantPerformMessage(
+            id=_new_id("srv"),
+            ts=_now(),
+            payload=AssistantPerformPayload(
+                utterance_id=utt_id,
+                text_chunk=text,
+                expression=expression,
+                motion=motion,
+                mode=mode,
+                audio_b64=audio_b64,
+                audio_mime=audio_mime,
+                mouth_envelope=mouth_envelope,
+                is_final=True,
+            ),
+        )
+
+    async def generate_fullscreen_confirm_text(self, app_name: str) -> str:
+        """Ask Slot C for a brief in-character fullscreen question; fallback to template."""
+        fallback = build_confirm_prompt_text(app_name, persona_store=self.persona_store)
+        if not self.config.has_any_api_key():
+            return fallback
+        messages = [
+            ChatMessage(
+                role="system",
+                content=build_fullscreen_confirm_llm_prompt(
+                    app_name, persona_store=self.persona_store
+                ),
+            ),
+            ChatMessage(role="user", content=f"程序名：{app_name}"),
+        ]
+        try:
+            async with asyncio.timeout(5.0):
+                result, _fb = await self._complete_with_fallback("persona_replyer", messages)
+            text = result.text.strip().strip('"“”')
+            if text and len(text) <= 120:
+                return text
+        except Exception as exc:
+            logger.debug("Slot C confirm prompt generation fell back to template: %s", exc)
+        return fallback
+
+    async def generate_proactive_screen_comment(
+        self,
+        mosaic_png_b64: str,
+        *,
+        companion_mode: bool = False,
+        frame_count: int = 1,
+        banter_frequency: str = "normal",
+    ) -> ProactiveReply:
+        """Call Slot B directly with in-memory PNG mosaic; honor `[SILENT]` cleanly."""
+        if not self.config.has_any_api_key() or not mosaic_png_b64:
+            return ProactiveReply(silent=True)
+
+        tts_cfg = self.config.get_tts_config()
+        use_ja = (
+            self.tts_service.active_mode() != "bubble_only"
+            and str(tts_cfg.get("voice_language", "ja")).strip().lower() == "ja"
+        )
+        prompt = build_proactive_screen_prompt(
+            companion_mode=companion_mode,
+            frame_count=frame_count,
+            banter_frequency=banter_frequency,
+            persona_store=self.persona_store,
+            japanese_voice=use_ja,
+        )
+        messages = [
+            ChatMessage(role="system", content=prompt),
+            *self._history_messages(),
+            ChatMessage(
+                role="user",
+                content=(
+                    "请看这张内存时间线拼图。"
+                    if not companion_mode
+                    else "请看当前游戏/专注时间线拼图。"
+                ),
+                images=[ImagePart(mime_type="image/png", data_b64=mosaic_png_b64)],
+            ),
+        ]
+        try:
+            result, _fb = await self._complete_with_fallback("visual_mind", messages)
+        except Exception as exc:
+            logger.warning("Proactive Slot B vision call failed cleanly: %s", exc)
+            return ProactiveReply(silent=True)
+
+        raw = (result.text or "").strip()
+        if not raw or "[SILENT]" in raw.upper():
+            return ProactiveReply(silent=True)
+
+        chunker = StreamingBubbleChunker()
+        segs = list(chunker.feed(raw))
+        segs.extend(chunker.finish())
+        clean_text = "".join(s.text for s in segs).strip()
+        if not clean_text or "[SILENT]" in clean_text.upper():
+            return ProactiveReply(silent=True)
+
+        first_expr = next((s.expression for s in segs if s.expression), None)
+        first_motion = next((s.motion for s in segs if s.motion), None)
+        spoken = " ".join(s.spoken_text for s in segs if s.spoken_text).strip() or None
+        return ProactiveReply(
+            text=clean_text,
+            spoken_text=spoken,
+            expression=first_expr,
+            motion=first_motion,
+            silent=False,
+        )
 
     def _build_slot_candidates(self, slot_name: str) -> list[ProviderTarget]:
         targets: list[ProviderTarget] = []

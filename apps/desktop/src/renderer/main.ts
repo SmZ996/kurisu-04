@@ -13,6 +13,7 @@ import {
   type ServerToClientMessage,
   type TouchArea
 } from '../shared/protocol';
+import { shouldEmitProactiveScreenToggle } from '../shared/perceptionState';
 import { KurisuModelController } from './live2d/modelController';
 import { StreamingVoicePlayer } from './audio/voicePlayer';
 import { KurisuWsClient } from './net/wsClient';
@@ -70,6 +71,9 @@ async function bootstrap(): Promise<void> {
         fps: 60,
         lockedClickThrough: false,
         companionClickThrough: false,
+        companionMode: false,
+        proactiveScreen: false,
+        banterFrequency: 'normal',
         bubbleOnlyMute: true,
         ttsMode: 'bubble_only',
         showBubbleWithVoice: true,
@@ -138,7 +142,9 @@ async function bootstrap(): Promise<void> {
   let lastIgnoredState: boolean | null = null;
   let wasCursorInsideWindow = false;
   let pendingHibernateTimer: number | null = null;
+  let pendingHibernateWatchdog: number | null = null;
   let lastBubblePushAt = 0;
+  let lastVoiceEnqueueAt = 0;
 
   // Decoupled tap & double-tap tracker (never cleared by Win32 focusless capture loss!)
   let activeTap: {
@@ -207,22 +213,52 @@ async function bootstrap(): Promise<void> {
   function cancelPendingHibernate(): void {
     if (pendingHibernateTimer !== null) {
       clearTimeout(pendingHibernateTimer);
+      clearInterval(pendingHibernateTimer);
       pendingHibernateTimer = null;
     }
+    if (pendingHibernateWatchdog !== null) {
+      clearTimeout(pendingHibernateWatchdog);
+      pendingHibernateWatchdog = null;
+    }
+  }
+
+  function finalizeHibernateNow(): void {
+    cancelPendingHibernate();
+    voicePlayer.interrupt();
+    controller.pause();
+    desktop?.applyWindowControl('hide_hibernate');
   }
 
   function requestHibernate(): void {
     if (desktopState.hibernated || pendingHibernateTimer !== null) return;
+
+    const speakingRecentFarewell =
+      voicePlayer.hasActiveOrPendingSpeech() && Date.now() - lastVoiceEnqueueAt < 2500;
+    if (speakingRecentFarewell) {
+      // Let Kurisu finish her voiced goodbye sentence (plus 450ms lip-close grace, max 8s safety cap)
+      pendingHibernateWatchdog = window.setTimeout(() => {
+        finalizeHibernateNow();
+      }, 8000);
+      pendingHibernateTimer = window.setInterval(() => {
+        if (!voicePlayer.hasActiveOrPendingSpeech()) {
+          cancelPendingHibernate();
+          pendingHibernateTimer = window.setTimeout(() => {
+            finalizeHibernateNow();
+          }, 450);
+        }
+      }, 80);
+      return;
+    }
+
+    // No recent farewell voice: stop any stale long speech immediately
+    voicePlayer.interrupt();
     const justSpoke = bubble.isVisible() && Date.now() - lastBubblePushAt < 2500;
     if (justSpoke) {
       pendingHibernateTimer = window.setTimeout(() => {
-        pendingHibernateTimer = null;
-        controller.pause();
-        desktop?.applyWindowControl('hide_hibernate');
+        finalizeHibernateNow();
       }, 1500);
     } else {
-      controller.pause();
-      desktop?.applyWindowControl('hide_hibernate');
+      finalizeHibernateNow();
     }
   }
 
@@ -230,6 +266,12 @@ async function bootstrap(): Promise<void> {
     onMessage: (msg) => handleServerMessage(msg),
     onStatusChange: (status) => {
       mockPanel.updateWsStatus(status);
+      // Re-sync proactive screen toggle after WS reconnect so backend restarts never silently desync
+      if (status === 'connected' && desktopState.proactiveScreen) {
+        wsClient.send(
+          buildSystemToggleMessage({ target: 'proactive_screen', value: true })
+        );
+      }
     },
     onOutbound: (msg, delivered) => {
       mockPanel.log(`OUT ${msg.type} (${delivered ? 'WS sent' : 'local mock'})`);
@@ -286,6 +328,16 @@ async function bootstrap(): Promise<void> {
     onToggleLock: () => {
       desktop?.setLockedClickThrough(!desktopState.lockedClickThrough);
     },
+    onToggleProactiveScreen: () => {
+      const nextVal = !desktopState.proactiveScreen;
+      if (desktop) {
+        desktop.setProactiveScreen(nextVal);
+      } else {
+        desktopState.proactiveScreen = nextVal;
+        mockPanel.updateProactiveScreen(nextVal);
+        wsClient.send(buildSystemToggleMessage({ target: 'proactive_screen', value: nextVal }));
+      }
+    },
     onResetView: () => {
       controller.resetCamera();
       desktop?.resetWindowSize();
@@ -297,6 +349,7 @@ async function bootstrap(): Promise<void> {
   });
 
   mockPanel.setVisible(desktopState.mockPanelVisible);
+  mockPanel.updateProactiveScreen(desktopState.proactiveScreen);
 
   function isFullPassThroughLocked(): boolean {
     return desktopState.lockedClickThrough || desktopState.companionClickThrough;
@@ -320,17 +373,16 @@ async function bootstrap(): Promise<void> {
         bubble.showThinking();
       } else if (status === 'idle') {
         cancelPendingHibernate();
-        if (desktopState.companionClickThrough) {
-          desktop?.setCompanionClickThrough(false);
+        if (desktopState.companionMode || desktopState.companionClickThrough) {
+          desktop?.setCompanionMode(false);
         }
         controller.setExpression('calm');
       } else if (status === 'hibernated') {
-        voicePlayer.interrupt();
         requestHibernate();
       } else if (status === 'companion_game') {
         cancelPendingHibernate();
         controller.setExpression('pleased');
-        if (!desktopState.companionClickThrough) {
+        if (!desktopState.companionMode || !desktopState.companionClickThrough) {
           desktop?.applyWindowControl('move_to_corner');
         }
       }
@@ -345,6 +397,7 @@ async function bootstrap(): Promise<void> {
         hasVoiceAudio && (desktopState.ttsMode !== 'bubble_only' || isMockVoice);
 
       if (shouldPlayAudio) {
+        lastVoiceEnqueueAt = Date.now();
         // Queue audio + expression/motion/subtitle together so sentence 2's face & text
         // fire right as sentence 2 starts speaking (never jumping ahead of sentence 1's voice!).
         voicePlayer.enqueue({
@@ -401,6 +454,7 @@ async function bootstrap(): Promise<void> {
   }
 
   function applyDesktopState(next: DesktopStateSnapshot): void {
+    const prevSnapshot = desktopState;
     const prevFps = desktopState.fps;
     const prevTtsMode = desktopState.ttsMode;
     const prevInputVis = desktopState.inputVisible;
@@ -414,6 +468,7 @@ async function bootstrap(): Promise<void> {
 
     controller.setTargetFps(next.fps);
     mockPanel.setVisible(next.mockPanelVisible);
+    mockPanel.updateProactiveScreen(next.proactiveScreen);
 
     if (next.ttsMode === 'bubble_only') {
       voicePlayer.interrupt();
@@ -439,6 +494,14 @@ async function bootstrap(): Promise<void> {
       }
       if (prevTtsMode !== next.ttsMode) {
         wsClient.send(buildSystemToggleMessage({ target: 'tts_mode', value: next.ttsMode }));
+      }
+      if (shouldEmitProactiveScreenToggle(prevSnapshot, next)) {
+        wsClient.send(
+          buildSystemToggleMessage({
+            target: 'proactive_screen',
+            value: next.proactiveScreen
+          })
+        );
       }
     }
   }

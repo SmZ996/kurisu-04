@@ -1,7 +1,12 @@
 import { Menu, Tray, nativeImage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BackendStatus, DesktopStateSnapshot, SettingsTabName } from '../shared/ipc';
+import type {
+  BackendStatus,
+  BanterFrequency,
+  DesktopStateSnapshot,
+  SettingsTabName
+} from '../shared/ipc';
 import type { FpsOption, TtsMode } from '../shared/protocol';
 
 export interface TrayCallbacks {
@@ -9,11 +14,15 @@ export interface TrayCallbacks {
   onOpenSettings: (tab: SettingsTabName) => void;
   onSetFps: (fps: FpsOption) => void;
   onToggleLock: () => void;
+  onToggleProactiveScreen: () => void;
+  onSetBanterFrequency: (freq: BanterFrequency) => void;
   onSetTtsMode: (mode: TtsMode) => void;
   onToggleMockPanel: () => void;
   onResetView: () => void;
   onMoveToCorner: () => void;
+  onSleepHibernate: () => void;
   onRestoreShow: () => void;
+  onExitCompanionMode: () => void;
   onReconnectBackend: () => void;
   onQuit: () => void;
 }
@@ -26,6 +35,17 @@ function formatTtsModeShort(mode: TtsMode): string {
       return 'GPT-SoVITS';
     default:
       return '纯气泡';
+  }
+}
+
+function formatBanterFrequencyShort(freq: BanterFrequency): string {
+  switch (freq) {
+    case 'high':
+      return '高频活泼';
+    case 'quiet':
+      return '安静克制';
+    default:
+      return '标准自然';
   }
 }
 
@@ -79,15 +99,18 @@ export class KurisuTrayManager {
   private readonly tray: Tray;
   private readonly callbacks: TrayCallbacks;
   private inputShortcutLabel: string;
+  private restoreShortcutLabel: string;
 
   constructor(
     repoRoot: string,
     initialState: DesktopStateSnapshot,
     callbacks: TrayCallbacks,
-    inputShortcutLabel = 'Alt+Space'
+    inputShortcutLabel = 'Alt+Space',
+    restoreShortcutLabel = 'Ctrl+Alt+K'
   ) {
     this.callbacks = callbacks;
     this.inputShortcutLabel = inputShortcutLabel;
+    this.restoreShortcutLabel = restoreShortcutLabel;
     this.tray = new Tray(createTrayIcon(repoRoot));
     this.tray.setToolTip('Kurisu 04 · Amadeus Desktop Companion');
     this.tray.on('double-click', () => {
@@ -100,8 +123,13 @@ export class KurisuTrayManager {
     this.inputShortcutLabel = label;
   }
 
+  setRestoreShortcutLabel(label: string): void {
+    this.restoreShortcutLabel = label;
+  }
+
   rebuildMenu(state: DesktopStateSnapshot): void {
     const shortcutSuffix = this.inputShortcutLabel ? ` (${this.inputShortcutLabel})` : '';
+    const restoreSuffix = this.restoreShortcutLabel ? ` / ${this.restoreShortcutLabel}` : '';
     const template: Electron.MenuItemConstructorOptions[] = [
       {
         label: 'Kurisu 04 · Amadeus 桌面助手',
@@ -138,6 +166,10 @@ export class KurisuTrayManager {
         label: '语音与听觉设置（TTS / STT）…',
         click: () => this.callbacks.onOpenSettings('audio')
       },
+      {
+        label: '记忆库查看与调整…',
+        click: () => this.callbacks.onOpenSettings('memory')
+      },
       { type: 'separator' },
       {
         label: `帧率模式 (当前 ${state.fps} FPS)`,
@@ -161,6 +193,35 @@ export class KurisuTrayManager {
         type: 'checkbox',
         checked: state.lockedClickThrough,
         click: () => this.callbacks.onToggleLock()
+      },
+      {
+        label: '主动看屏陪伴（内存差分零落盘）',
+        type: 'checkbox',
+        checked: state.proactiveScreen,
+        click: () => this.callbacks.onToggleProactiveScreen()
+      },
+      {
+        label: `看屏吐槽频率 (当前 ${formatBanterFrequencyShort(state.banterFrequency)})`,
+        submenu: [
+          {
+            label: '高频活泼（约 25~35 秒 · 随时搭话）',
+            type: 'radio',
+            checked: state.banterFrequency === 'high',
+            click: () => this.callbacks.onSetBanterFrequency('high')
+          },
+          {
+            label: '标准自然（约 40~65 秒 · 推荐）',
+            type: 'radio',
+            checked: state.banterFrequency === 'normal',
+            click: () => this.callbacks.onSetBanterFrequency('normal')
+          },
+          {
+            label: '安静克制（约 90~180 秒 · 少话陪伴）',
+            type: 'radio',
+            checked: state.banterFrequency === 'quiet',
+            click: () => this.callbacks.onSetBanterFrequency('quiet')
+          }
+        ]
       },
       {
         label: `语音模式 (当前 ${formatTtsModeShort(state.ttsMode)})`,
@@ -203,14 +264,27 @@ export class KurisuTrayManager {
         label: '停靠右下角安全位',
         click: () => this.callbacks.onMoveToCorner()
       },
-      ...(state.hibernated
+      ...(state.companionMode
         ? [
             {
-              label: '唤醒红莉栖（恢复显示）',
-              click: () => this.callbacks.onRestoreShow()
+              label: '退出游戏陪玩模式（恢复常规交互）',
+              click: () => this.callbacks.onExitCompanionMode()
             }
           ]
         : []),
+      ...(state.hibernated
+        ? [
+            {
+              label: `唤醒红莉栖（恢复显示${restoreSuffix}）`,
+              click: () => this.callbacks.onRestoreShow()
+            }
+          ]
+        : [
+            {
+              label: `安静暂退隐藏（0 显存休眠${restoreSuffix}）`,
+              click: () => this.callbacks.onSleepHibernate()
+            }
+          ]),
       { type: 'separator' },
       {
         label: '退出 Kurisu 04',

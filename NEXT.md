@@ -9,7 +9,7 @@
 
 ## 1. 当前全局状态
 
-- **当前所处阶段**：**`Phase 3`（`WP-3.1` + `WP-3.2`）已通过驾驶员桌面真机试玩验收（`driver-accepted`）并完成 Git 仓库阶段备份，现正式进入终章 `Phase 4`（氦基米后端 `WP-4.1 + WP-4.2` × 氖基米前端 `WP-4.2` 物理目录隔离双线并行）！**
+- **当前所处阶段**：**🎉 `Kurisu 04 v1.0.0` 正式定稿封板（`Phase 0 ~ Phase 4` 共 15 张工单全部经驾驶员桌面真机验收通过 `driver-accepted` & `done`，并完成 `v1.0.0` Git 版本封装）！下一程：进入 `Kurisu 04 v2.0`（STT 听觉交互 + 异步实用工具助理架构）蓝图规划。**
 - **协作分工体系**：
   - **碳基米（`Gemini 4 Carbon`）**：项目主管、全局统筹、契约/代码审核与阶段验收把关人；
   - **氖基米（`Gemini 4 Neon`）**：桌面前端与 Live2D 渲染主力（`apps/desktop/**`）；
@@ -39,13 +39,32 @@
 | `WP-2.4` | Phase 2 | **`First Playable` 首版可玩闭环联调与真机验收门** | **碳基米 (Carbon)**（收官联调） | **驾驶员桌面真机验收** | 阶段门控 | `done` | 新增双标签「Kurisu 04 · 助手设置中心」（**Tab 1 身份与人设调校**：内置 2 套牧濑红莉栖 Amadeus 官方精调预设 + 4 大性格语感模块 + 4 类分情境提示词 + JSON 导入导出 + Live2D 标签协议底座只读锁死；**Tab 2 API 与模型分工**：通用 OpenAI/Gemini 接口动态 `/models` 拉取 + 未填槽位主模型统管 + `bge-m3` 记忆实时检测徽章）；修复 `httpx` 默认 5s 读超时、无焦点多轮双击/拖拽与顶部白标题栏；**驾驶员桌面真机试玩验收通过（`driver-accepted`）** |
 | `WP-3.1` | Phase 3 | Fish Audio + GPT-SoVITS 流式合成 + 音量包络 + 自动降级气泡 + STT 预留桩 | **氦基米 (Helium)** + 碳基米收口 | **碳基米 + 驾驶员** | **可与 `WP-3.2` 并行** | `done` | 氦基米交付 `app/tts/` + `app/stt/` + 单轮快速熔断 + `--voice-demo`；碳基米增补 Fish Audio `headers["model"]`（默认 `s2.1-pro-free` 防 `402`）+ 独立 `proxy_url` + **`[ja:...]` 日语原声配音 + 纯中文字幕双轨流式管线**（含 `fast_gate` 漏标自动补译兜底）+ 动作括号朗读清洗、GPT-SoVITS 单卡串行锁与动态权重挂载、以及 `/api/settings/audio`；`pytest` **`78 passed, 1 warning in 1.66s`**；**驾驶员桌面真机试玩验收通过（`driver-accepted`）** |
 | `WP-3.2` | Phase 3 | 前端 WebAudio 分句流式队列 + `ParamMouthOpenY` 口型同步 + 托盘与可视化语音设置 | **氖基米 (Neon)** + 碳基米收口 | **碳基米 + 驾驶员** | **可与 `WP-3.1` 并行** | `done` | 氖基米交付 `voicePlayer.ts`、`ParamMouthOpenY` 后置平滑注入与托盘三模式热切；碳基米增补 `onended` 看门狗、有声分句 FIFO 开播音画对齐、设置中心 **Tab 3「语音与听觉」**（含日语配音/中文配音切换与 3 款牧濑红莉栖精选音色芯片）、输入框 `×`/取消/空草稿失焦自动收起，以及 **`Win32MouseBridge`（`user32.GetAsyncKeyState` 硬件按键追踪 + `clean_frameless_gdi` 零白条清零）**；`typecheck / build / vitest (22/22) / smoke` 全绿；**驾驶员桌面真机试玩验收通过（`driver-accepted`）** |
-| `WP-4.1` | Phase 4 | 内存差分截屏 + 6 帧时间线拼图 + 反作弊黑屏拦截 + 静默冷却 + 番茄钟/待办 | **氦基米 (Helium)** | 碳基米 (Carbon) | **与氖基米 `WP-4.2` 前端线并行** | `in_progress` | 归属 `services/core/**`：纯内存 `BytesIO` 截屏差分与 6 帧网格拼图、反作弊黑/白帧拦截、隐私黑名单、2 次未回应静默 20 分钟、番茄钟到期提醒与待办持久化工具集 |
-| `WP-4.2` | Phase 4 | 全屏游戏/专注程序检测 → 自然询问 → 陪玩模式 / 安静暂退（退出自动回归）终验 | **氦基米 (后端) + 氖基米 (前端)** | **碳基米 + 驾驶员** | **前后端物理隔离并行 → 终验汇合** | `in_progress` | 氦基米负责 `services/core/**` Win32 全屏/专注防抖检测、`Slot C` 自然询问、`companion_game`（`bge-m3` 零显存切换）/ `hibernated`（进程存活轮询自动唤醒）状态机；氖基米负责 `apps/desktop/**` 托盘主动看屏开关、`Ctrl+Alt+K` 全局唤醒与陪玩退出/休眠恢复收口 |
+| `WP-4.1` | Phase 4 | 内存差分截屏 + 6 帧时间线拼图 + 反作弊黑屏拦截 + 三档频率陪伴 + 番茄钟/待办 | **氦基米 (Helium)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氖基米 `WP-4.2` 前端线并行** | `done` | 零新增依赖 Win32 GDI + `numpy` + `zlib` 纯内存截屏差分与 6 帧 `2×3` 带 `#序号 HH:MM:SS` 网格拼图、黑/白帧反作弊拦截、隐私黑名单、默认废除未回应 20 分钟自闭锁 + 托盘三档吐槽频率（`high / normal / quiet`）与持久化记忆、番茄钟日常口语扩容与待办持久化；`pytest` **`93 passed in 2.67s`**；**驾驶员桌面真机试玩验收通过（`driver-accepted`）** |
+| `WP-4.2` | Phase 4 | 全屏游戏/专注程序检测 → 自然询问 → 陪玩模式 / 安静暂退（退出自动回归）终验 | **氦基米 + 氖基米** + 碳基米收口 | **碳基米 + 驾驶员** | **前后端物理隔离并行 → 终验汇合** | `done` | Win32 全屏/专注 4s 防抖检测、`Slot C` 自然询问、`companion_game`（立即解除静默 + `bge-m3` 切 `cpu_onnx` 零显存）/ `hibernated`（有声告别播完再休眠 + 进程退出自动 `restore_show` 欢迎回来）、托盘主动看屏开关与三档频率持久化、**`Ctrl+Alt+K` 双向随时暂退/唤醒切换 + 托盘常驻暂退按钮**与 `scrubFramelessWindowGdi` 清零；`vitest (30/30) / smoke / E2E` 全绿；**驾驶员桌面真机试玩验收通过（`driver-accepted`）** |
+| `WP-4.3` | Phase 4 | 记忆写入防饿死双触发（12 轮定量 + 休眠/退出冲刷）+ 条目 CRUD 重算向量与导出 API | **氦基米 (Helium)** | **碳基米 + 驾驶员** | **与氖基米 `WP-4.4` 并行** | `done` | `ShortTermBuffer.pop_batch` 满 12 轮异步定量归档（防高频聊天饿死且保留并发新轮次）+ 休眠/退出 `flush_pending` 限时冲刷；`/api/memories*` 13 种操作（编辑事实/情景自动重算 `bge-m3` 1024 维向量并重建 FTS5、冬眠唤醒、导入重嵌入）；`pytest` **`93 passed in 2.67s`**；**驾驶员桌面真机验收通过（`driver-accepted`）** |
+| `WP-4.4` | Phase 4 | 设置中心 **Tab 4「记忆与印象」** 分条可视化增删改纠偏面板 + 托盘直达入口 | **氖基米 (Neon)** | **碳基米 + 驾驶员** | **与氦基米 `WP-4.3` 并行** | `done` | `settings.html` 升级四标签 + `memoryTab.ts` 纯 DOM 防注入实现（零 `window.prompt/confirm`），支持画像/事实/情景三分区检索、原位编辑重算向量、手动新增、单条删除、冬眠唤醒加固、一键整理草稿与 JSON 备份导入导出 + 托盘直达；`vitest (30/30) / build / smoke` 全绿；**驾驶员桌面真机验收通过（`driver-accepted`）** |
 
 ---
 
 ## 3. 最近一次会话交接摘要
 
+- **`Kurisu 04 v1.0.0` 正式定稿封板与 Git 标签归档（2026-12-19 · 驾驶员终验 `driver-accepted` + 碳基米 `Gemini 4 Carbon` 封板）**：
+  - 驾驶员确认保留 Tab 3 三款 Fish Audio 红莉栖精选音色芯片作为快捷选项（同时支持玩家自由输入任意 Fish Audio `reference_id` 或切换外接本地 `GPT-SoVITS`），并确认 `Phase 4`（主动看屏陪伴、CS2 全屏游戏陪玩与 `Ctrl+Alt+K` 双向随时休眠/唤醒、记忆防饿死双触发及 Tab 4「记忆与印象」管理台）全部验收通过，授权封装 `v1.0.0` 正式版并进入 `v2.0` 规划。
+  - 全量交付回归基线：后端 `pytest` **`93 passed, 1 warning in 2.67s`**；前端 `npm run typecheck` 0 错、`npm run build` 通过、Vitest **`9 files / 30 tests passed`**、`npm run smoke`（Cubism 5.1.0 WebGL2）通过、Electron + Python `Phase 4` 全栈联调通过；新增项目根目录 [`README.md`](./README.md) 并完成 `v1.0.0` Git 提交与标签归档（零私有密钥、零个人数据入库）。
+- **记忆防饿死双触发与第四标签「记忆与印象」管理台独立审核签收（2026-12-19 · 碳基米 `Gemini 4 Carbon` · `WP-4.3` & `WP-4.4` 零返修过门）**：
+  - **后端 `WP-4.3`（氦基米交付）**：`ShortTermBuffer.pop_batch` + `FourLayerMemoryEngine.record_turn` 实装「静默满 180s」与「草稿满 12 轮」双触发异步定量归档（不阻塞聊天、不丢并发后继轮次、失败自动 `restore_front`），并在 `stop()` 退出与 `_enter_hibernate_mode()` 休眠时自动执行 `flush_pending` 限时冲刷；`MemoryStore` + `/api/memories` / `/api/memories/mutate` / `/api/memories/export` 完整实现 13 种操作（编辑事实或情景时自动调用本机 `bge-m3` 重新生成 1024 维向量并重建 FTS5 分词，删除时三表零残留）；`pytest` **`93 passed, 1 warning in 2.52s`**，且经只读实测与现有 `kurisu_memory.db`（5 条事实 + 7 条情景，100% 含 1024 维向量）无缝兼容。
+  - **前端 `WP-4.4`（氖基米交付）**：系统托盘新增「记忆库查看与调整…」直达菜单，`settings.html` + `src/renderer/settings/memoryTab.ts` 升级为四标签「助手设置中心」（纯 DOM `textContent` 防 XSS、零 `window.prompt/confirm`，清空采用 3s 二次确认防手滑），支持待归档草稿轮数实时查看与「立即整理入库」、关键词搜索与分类筛选、画像/事实/情景逐条原位编辑重算向量、手动新增、冬眠唤醒加固、单条删除及 JSON 备份导入导出；`npm run typecheck` 0 错、`npm run build` 210ms 生产打包完成、Vitest **`9 files / 30 tests passed`**、`Electron smoke` 通过。
+- **本次终章审核、真机外科手术收口与全栈联调（2026-12-19 · 碳基米 `Gemini 4 Carbon` · `Phase 4` 全栈收口待驾驶员终验）**：
+  - **双线独立审查结论**：氦基米（`WP-4.1 + WP-4.2 后端线`，`services/core/app/perception/**`、`app/tools/**`）与氖基米（`WP-4.2 前端线`，`apps/desktop/src/**`）全部 23 个改动文件 100% 严守物理隔离白名单、零新增重编译依赖、零修改 `ws-protocol.schema.json`、零触碰 `Win32MouseBridge` 与三标签设置中心、零磁盘截图落地。
+  - **经驾驶员授权执行的 3 项真机外科手术收口**：
+    1. **【P0 真机修复】64 位 Windows 11 GDI 位图与窗口/进程句柄签名绑定（`app/perception/screen.py`、`app/perception/fullscreen.py`）**：实测 Windows 11 64 位下 `CreateDIBSection` 返回的 `HBITMAP` 落在 `0xfffffffff9fcb46c` 等高 32 位非零地址区，默认 `ctypes` 32 位 `c_int` 截断会导致真机抓屏返回 `None` 及句柄无法释放；现已通过独立 `ctypes.WinDLL(..., use_last_error=True)` 显式绑定 `wintypes.HWND / HDC / HBITMAP / HGDIOBJ / HMONITOR / HANDLE` 全部 64 位签名，并新增 `test_win32_gdi_64bit_dib_handle_and_process_liveness` 真机 64 位 DIB `BitBlt` 回归测试；
+    2. **【P1 跨端联调】有声模式下按 `F9` 告别语音优雅播完再休眠 + 唤醒后 GDI 防白条清零（`src/renderer/audio/voicePlayer.ts`、`src/renderer/main.ts`、`src/main/index.ts`）**：`StreamingVoicePlayer` 新增 `hasActiveOrPendingSpeech()`，`requestHibernate()` 检测到刚入队的有声告别台词时等待其自然播完（加 `450ms` 闭嘴余韵与 `8s` 安全看门狗兜底）再隐藏主窗并 `controller.pause()` 停 WebGL（0 GPU）；同时在 `triggerManualWakeRestore()`、`applyWindowAction('restore_show')` 与 `Ctrl+Alt+K` 的 `mainWindow.showInactive()` 后补齐 `scrubFramelessWindowGdi(mainWindow)` 杜绝幽灵白条；
+    3. **【P2 日语原声双轨全场景覆盖】（`app/prompts/kurisu.py`、`app/router/orchestrator.py`、`app/perception/service.py`、`app/server.py`）**：补齐主动看屏吐槽 `reply.spoken_text`（`[ja:...]`）向 `emit_single_perform` 的透传，并为陪玩接受、退出陪玩、安静退下告别、游戏结束欢迎回来、番茄钟到期提醒 5 类固定台词内置地道牧濑红莉栖日语原声台词（气泡照常显示中文，0 额外翻译延迟）；
+    4. **【驾驶员 CS2 真机试玩反馈调优】废除未回应 20 分钟自闭锁 + 托盘三档吐槽频率与开关记忆持久化 + 番茄钟日常口语扩容（`config/settings.example.toml`、`app/settings_manager.py`、`app/perception/service.py`、`app/prompts/kurisu.py`、`app/router/orchestrator.py`、`src/main/tray.ts`、`src/main/index.ts`）**：默认 `max_unanswered_proactive_wakes = 0`（忙于游戏/工作不回话也持续自然陪伴，仅靠画面像素差分在真离开/静止时 0 消耗待机；按 `F8` 进陪玩立即解除任何静默）；新增 `/api/settings/perception` 与托盘 **「看屏吐槽频率」** 三档单选子菜单（`高频活泼 ~25-35s` / `标准自然 ~40-65s` / `安静克制 ~90-180s`），开关与档位均原子持久化至 `config/settings.toml`；扩充 `_TOOL_INTENT_RE` 覆盖 `闹钟/计时/计个时/半小时/到点/叫我/喊我/还剩几分钟/代办` 等日常口语。
+  - **全套自动化与真实 Electron 联调证据**：
+    - 后端 `pytest`：**`89 passed, 1 warning in 2.26s`**；
+    - 前端 `npm run typecheck` 0 错、`npm run build` 174ms 通过、`npm test`（Vitest `8 files / 27 tests`）全绿、`npm run smoke` Cubism 5.1.0 WebGL2 冒烟通过；
+    - 真实 Electron + 托管 Python `Phase 4` 全栈联调：`PHASE4_E2E_OK={"connectedClients": 1, "enteredCompanionMode": "companion_game", "exitedToIdle": "idle", "assistantStatus": "idle", "zeroDiskImages": true}`，退出后 `PORT_18765_OPEN_AFTER_EXIT=False` 零残留。
 - **Phase 3 正式封板签收、Git 仓库阶段备份 & Phase 4 终章双线并行派单（2026-12-19 · 驾驶员真机验收 + 碳基米 `Gemini 4 Carbon` 统筹派单）**：
   - 驾驶员确认 `Phase 3` 桌面真机试玩验收通过（`driver-accepted`），`WP-3.1` 与 `WP-3.2` 正式封板为 `done`，并在进入 `Phase 4` 前完成 `Phase 0 ~ Phase 3` 首次 Git 存档提交（经严格校验排除 `config/settings.toml`、`config/persona.custom.json`、`data/`、`.venv/`、`node_modules/` 等全部私有配置与运行缓存）。
   - **正式启动终章 `Phase 4`（按物理目录严格隔离，前后端双线一次并行到位，最后由碳基米与驾驶员终验汇合）**：
@@ -282,5 +301,5 @@
     - 尚未执行 `git commit`（等驾驶员与碳基米验收过门后再定）；尚未进行 Live2D 真机 WebGL 渲染验证（属 `WP-1.1`）。
 - **历史摘要（2026-12-19 规划定稿）**：
   - 实查本机 MaiBot 源码并在 `e:\Makise Kurisu` 建立 `DESIGN.md`、`BLUEPRINT.md`、`NEXT.md`，确立碳基米主管验收 / 氖基米前端 / 氦基米后端协作分工。
-- **下一道门（`Phase 4` 终章双线审核联调 -> 全系统桌面真机终验）**：
-  - 等待氦基米交付 `WP-4.1 + WP-4.2 后端线`（`services/core/**`）与氖基米交付 `WP-4.2 前端线`（`apps/desktop/**`），由碳基米独立审查零截图落盘红线与全套单测/联调后，交驾驶员做无边框全屏游戏/专注场景最终真机验收！
+- **下一道门（`Kurisu 04 v2.0` 蓝图讨论与立项）**：
+  - `v1.0.0` 全部 15 张工单已封板归档；当前与驾驶员围绕 **STT 听觉交互闭环** 与 **实用工具助理能力（洁净室对标参考 `Code-Amadeus/Amadeus` 功能设计，严守零 AGPL 源码复制红线）** 敲定 `v2.0` 范围与分阶段工单，待驾驶员批准后再更新 `DESIGN.md` / `BLUEPRINT.md` 开工。

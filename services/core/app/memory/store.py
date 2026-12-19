@@ -176,6 +176,15 @@ class ShortTermBuffer:
             self._turns.clear()
             return turns
 
+    def pop_batch(self, max_turns: int) -> list[ShortTermTurn]:
+        """Pop up to `max_turns` earliest turns from the front, preserving newer turns."""
+        limit = max(1, int(max_turns))
+        with self._lock:
+            batch: list[ShortTermTurn] = []
+            while self._turns and len(batch) < limit:
+                batch.append(self._turns.popleft())
+            return batch
+
     def restore_front(self, turns: list[ShortTermTurn]) -> None:
         """Restore turns if background archiving fails so nothing is silently lost."""
         if not turns:
@@ -872,3 +881,560 @@ class MemoryStore:
             "db_path": str(self.db_path),
             "primary_dim": self.primary_dim,
         }
+
+    # ------------------------------------------------------------------
+    # Full management CRUD, wake, export/import & FTS5/vector sync (WP-4.3)
+    # ------------------------------------------------------------------
+
+    def _has_existing_store_locked(self) -> bool:
+        if self._raw_conn is not None:
+            return True
+        if str(self.db_path) == ":memory:":
+            return False
+        return self.db_path.is_file()
+
+    def _has_fallback_vector_locked(self, item_type: str, item_id: int) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM fallback_vectors WHERE item_type = ? AND item_id = ? LIMIT 1",
+            (item_type, item_id),
+        ).fetchone()
+        return row is not None
+
+    def list_all_memories(
+        self,
+        query: str = "",
+        *,
+        now_ts: float | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Lazy, thread-safe dump of all facts, episodes, and profile with optional substring filter."""
+        ts = time.time() if now_ts is None else float(now_ts)
+        q = (query or "").strip().lower()
+
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return {"facts": [], "episodes": [], "profile": []}
+
+            cur = self._conn.cursor()
+            fb_fact_ids = {
+                int(r["item_id"])
+                for r in cur.execute(
+                    "SELECT DISTINCT item_id FROM fallback_vectors WHERE item_type = 'fact'"
+                ).fetchall()
+            }
+            fb_ep_ids = {
+                int(r["item_id"])
+                for r in cur.execute(
+                    "SELECT DISTINCT item_id FROM fallback_vectors WHERE item_type = 'episode'"
+                ).fetchall()
+            }
+
+            fact_rows = cur.execute(
+                """
+                SELECT id, content, topic, strength, reinforce_count, created_ts,
+                       last_reinforced_ts, embedding_blob IS NOT NULL AS has_primary_vec
+                FROM facts
+                ORDER BY created_ts DESC, id DESC
+                """
+            ).fetchall()
+            ep_rows = cur.execute(
+                """
+                SELECT id, summary, importance, strength, reinforce_count, created_ts,
+                       last_reinforced_ts, embedding_blob IS NOT NULL AS has_primary_vec
+                FROM episodes
+                ORDER BY created_ts DESC, id DESC
+                """
+            ).fetchall()
+            prof_rows = cur.execute(
+                """
+                SELECT key, value, evidence, source_episode_id, updated_ts
+                FROM profile
+                ORDER BY updated_ts DESC, key ASC
+                """
+            ).fetchall()
+
+        facts: list[dict[str, Any]] = []
+        for r in fact_rows:
+            content = str(r["content"])
+            topic = str(r["topic"])
+            if q and q not in content.lower() and q not in topic.lower():
+                continue
+            strength = float(r["strength"])
+            last_ts = float(r["last_reinforced_ts"])
+            retention = compute_retention(
+                base_strength=strength,
+                last_reinforced_ts=last_ts,
+                now_ts=ts,
+                half_life_days=self.decay.fact_half_life_days,
+            )
+            fid = int(r["id"])
+            facts.append(
+                {
+                    "id": fid,
+                    "content": content,
+                    "topic": topic,
+                    "strength": round(strength, 3),
+                    "retention": round(retention, 3),
+                    "frozen": is_frozen(retention, self.decay.freeze_threshold),
+                    "reinforce_count": int(r["reinforce_count"]),
+                    "created_ts": float(r["created_ts"]),
+                    "last_reinforced_ts": last_ts,
+                    "has_vector": bool(r["has_primary_vec"]) or (fid in fb_fact_ids),
+                }
+            )
+
+        episodes: list[dict[str, Any]] = []
+        for r in ep_rows:
+            summary = str(r["summary"])
+            if q and q not in summary.lower():
+                continue
+            strength = float(r["strength"])
+            last_ts = float(r["last_reinforced_ts"])
+            retention = compute_retention(
+                base_strength=strength,
+                last_reinforced_ts=last_ts,
+                now_ts=ts,
+                half_life_days=self.decay.episode_half_life_days,
+            )
+            eid = int(r["id"])
+            episodes.append(
+                {
+                    "id": eid,
+                    "summary": summary,
+                    "importance": round(float(r["importance"]), 3),
+                    "strength": round(strength, 3),
+                    "retention": round(retention, 3),
+                    "frozen": is_frozen(retention, self.decay.freeze_threshold),
+                    "reinforce_count": int(r["reinforce_count"]),
+                    "created_ts": float(r["created_ts"]),
+                    "last_reinforced_ts": last_ts,
+                    "has_vector": bool(r["has_primary_vec"]) or (eid in fb_ep_ids),
+                }
+            )
+
+        profile: list[dict[str, Any]] = []
+        for r in prof_rows:
+            key = str(r["key"])
+            value = str(r["value"])
+            evidence = str(r["evidence"])
+            if (
+                q
+                and q not in key.lower()
+                and q not in value.lower()
+                and q not in evidence.lower()
+            ):
+                continue
+            profile.append(
+                {
+                    "key": key,
+                    "value": value,
+                    "evidence": evidence,
+                    "source_episode_id": r["source_episode_id"],
+                    "updated_ts": float(r["updated_ts"]),
+                }
+            )
+
+        return {"facts": facts, "episodes": episodes, "profile": profile}
+
+    def add_fact_exact(
+        self,
+        content: str,
+        *,
+        topic: str = "general",
+        vector: np.ndarray | None = None,
+        namespace: str = _PRIMARY_NAMESPACE,
+        now_ts: float | None = None,
+    ) -> tuple[int, bool]:
+        """Insert a fact manually; if exact normalized text already exists, update & reinforce."""
+        clean = content.strip()
+        if not clean:
+            raise ValueError("事实内容不能为空")
+        norm_text = _normalize_fact_text(clean)
+        clean_topic = (topic or "general").strip() or "general"
+        ts = time.time() if now_ts is None else float(now_ts)
+        primary_blob, fallback_blob, vec_dim = self._prepare_vector(vector, namespace=namespace)
+        search_text = tokenize_for_fts(f"{clean} {clean_topic}")
+
+        with self._lock:
+            cur = self._conn.cursor()
+            row = cur.execute(
+                "SELECT id, strength, reinforce_count, last_reinforced_ts FROM facts WHERE normalized_text = ? LIMIT 1",
+                (norm_text,),
+            ).fetchone()
+            if row is not None:
+                fid = int(row["id"])
+                new_strength = max(float(row["strength"]), 1.0)
+                new_count = int(row["reinforce_count"]) + 1
+                cur.execute(
+                    """
+                    UPDATE facts
+                    SET content = ?, topic = ?, search_text = ?, strength = ?,
+                        reinforce_count = ?, last_reinforced_ts = ?,
+                        embedding_dim = ?, embedding_blob = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        clean,
+                        clean_topic,
+                        search_text,
+                        new_strength,
+                        new_count,
+                        ts,
+                        self.primary_dim if primary_blob is not None else None,
+                        primary_blob,
+                        fid,
+                    ),
+                )
+                cur.execute("DELETE FROM facts_fts WHERE fact_id = ?", (fid,))
+                cur.execute(
+                    "INSERT INTO facts_fts (fact_id, search_text, topic) VALUES (?, ?, ?)",
+                    (fid, search_text, tokenize_for_fts(clean_topic)),
+                )
+                cur.execute(
+                    "DELETE FROM fallback_vectors WHERE item_type = 'fact' AND item_id = ?",
+                    (fid,),
+                )
+                if fallback_blob is not None and vec_dim is not None:
+                    cur.execute(
+                        """
+                        INSERT OR REPLACE INTO fallback_vectors
+                            (item_type, item_id, namespace, dim, vector_blob)
+                        VALUES ('fact', ?, ?, ?, ?)
+                        """,
+                        (fid, namespace, vec_dim, fallback_blob),
+                    )
+                self._conn.commit()
+                return fid, True
+
+            cur.execute(
+                """
+                INSERT INTO facts (
+                    content, normalized_text, topic, search_text, strength,
+                    reinforce_count, created_ts, last_reinforced_ts, embedding_dim, embedding_blob
+                ) VALUES (?, ?, ?, ?, 1.0, 0, ?, ?, ?, ?)
+                """,
+                (
+                    clean,
+                    norm_text,
+                    clean_topic,
+                    search_text,
+                    ts,
+                    ts,
+                    self.primary_dim if primary_blob is not None else None,
+                    primary_blob,
+                ),
+            )
+            fact_id = int(cur.lastrowid)
+            cur.execute(
+                "INSERT INTO facts_fts (fact_id, search_text, topic) VALUES (?, ?, ?)",
+                (fact_id, search_text, tokenize_for_fts(clean_topic)),
+            )
+            if fallback_blob is not None and vec_dim is not None:
+                cur.execute(
+                    """
+                    INSERT OR REPLACE INTO fallback_vectors
+                        (item_type, item_id, namespace, dim, vector_blob)
+                    VALUES ('fact', ?, ?, ?, ?)
+                    """,
+                    (fact_id, namespace, vec_dim, fallback_blob),
+                )
+            self._conn.commit()
+            return fact_id, False
+
+    def update_fact(
+        self,
+        fact_id: int,
+        content: str,
+        topic: str = "general",
+        *,
+        vector: np.ndarray | None = None,
+        namespace: str = _PRIMARY_NAMESPACE,
+        now_ts: float | None = None,
+    ) -> bool:
+        """Update fact text/topic, rebuild FTS5 row, replace vector, and refresh strength."""
+        clean = content.strip()
+        if not clean:
+            raise ValueError("事实内容不能为空")
+        clean_topic = (topic or "general").strip() or "general"
+        norm_text = _normalize_fact_text(clean)
+        ts = time.time() if now_ts is None else float(now_ts)
+        primary_blob, fallback_blob, vec_dim = self._prepare_vector(vector, namespace=namespace)
+        search_text = tokenize_for_fts(f"{clean} {clean_topic}")
+
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return False
+            cur = self._conn.cursor()
+            row = cur.execute(
+                "SELECT id, strength FROM facts WHERE id = ?",
+                (int(fact_id),),
+            ).fetchone()
+            if row is None:
+                return False
+            new_strength = max(float(row["strength"]), 1.0)
+            cur.execute(
+                """
+                UPDATE facts
+                SET content = ?, normalized_text = ?, topic = ?, search_text = ?,
+                    strength = ?, last_reinforced_ts = ?,
+                    embedding_dim = ?, embedding_blob = ?
+                WHERE id = ?
+                """,
+                (
+                    clean,
+                    norm_text,
+                    clean_topic,
+                    search_text,
+                    new_strength,
+                    ts,
+                    self.primary_dim if primary_blob is not None else None,
+                    primary_blob,
+                    int(fact_id),
+                ),
+            )
+            cur.execute("DELETE FROM facts_fts WHERE fact_id = ?", (int(fact_id),))
+            cur.execute(
+                "INSERT INTO facts_fts (fact_id, search_text, topic) VALUES (?, ?, ?)",
+                (int(fact_id), search_text, tokenize_for_fts(clean_topic)),
+            )
+            cur.execute(
+                "DELETE FROM fallback_vectors WHERE item_type = 'fact' AND item_id = ?",
+                (int(fact_id),),
+            )
+            if fallback_blob is not None and vec_dim is not None:
+                cur.execute(
+                    """
+                    INSERT OR REPLACE INTO fallback_vectors
+                        (item_type, item_id, namespace, dim, vector_blob)
+                    VALUES ('fact', ?, ?, ?, ?)
+                    """,
+                    (int(fact_id), namespace, vec_dim, fallback_blob),
+                )
+            self._conn.commit()
+            return True
+
+    def wake_fact(self, fact_id: int, *, now_ts: float | None = None) -> bool:
+        ts = time.time() if now_ts is None else float(now_ts)
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return False
+            cur = self._conn.cursor()
+            row = cur.execute(
+                "SELECT id, strength, reinforce_count, last_reinforced_ts FROM facts WHERE id = ?",
+                (int(fact_id),),
+            ).fetchone()
+            if row is None:
+                return False
+            new_strength, new_ts = reinforce_state(
+                base_strength=float(row["strength"]),
+                last_reinforced_ts=float(row["last_reinforced_ts"]),
+                now_ts=ts,
+                half_life_days=self.decay.fact_half_life_days,
+                boost=self.decay.reinforce_boost,
+            )
+            cur.execute(
+                "UPDATE facts SET strength = ?, last_reinforced_ts = ?, reinforce_count = ? WHERE id = ?",
+                (max(new_strength, 1.0), max(new_ts, ts), int(row["reinforce_count"]) + 1, int(fact_id)),
+            )
+            self._conn.commit()
+            return True
+
+    def delete_fact(self, fact_id: int) -> bool:
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return False
+            cur = self._conn.cursor()
+            cur.execute("DELETE FROM facts WHERE id = ?", (int(fact_id),))
+            deleted = cur.rowcount > 0
+            cur.execute("DELETE FROM facts_fts WHERE fact_id = ?", (int(fact_id),))
+            cur.execute(
+                "DELETE FROM fallback_vectors WHERE item_type = 'fact' AND item_id = ?",
+                (int(fact_id),),
+            )
+            self._conn.commit()
+            return deleted
+
+    def update_episode(
+        self,
+        episode_id: int,
+        summary: str,
+        importance: float = 0.6,
+        *,
+        vector: np.ndarray | None = None,
+        namespace: str = _PRIMARY_NAMESPACE,
+        now_ts: float | None = None,
+    ) -> bool:
+        """Update episode summary/importance, rebuild FTS5 row, replace vector, refresh strength."""
+        clean_summary = summary.strip()
+        if not clean_summary:
+            raise ValueError("情景摘要不能为空")
+        imp = max(0.0, min(1.0, float(importance)))
+        ts = time.time() if now_ts is None else float(now_ts)
+        primary_blob, fallback_blob, vec_dim = self._prepare_vector(vector, namespace=namespace)
+        search_text = tokenize_for_fts(clean_summary)
+
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return False
+            cur = self._conn.cursor()
+            row = cur.execute(
+                "SELECT id, strength FROM episodes WHERE id = ?",
+                (int(episode_id),),
+            ).fetchone()
+            if row is None:
+                return False
+            new_strength = max(float(row["strength"]), 1.0)
+            cur.execute(
+                """
+                UPDATE episodes
+                SET summary = ?, search_text = ?, importance = ?,
+                    strength = ?, last_reinforced_ts = ?,
+                    embedding_dim = ?, embedding_blob = ?
+                WHERE id = ?
+                """,
+                (
+                    clean_summary,
+                    search_text,
+                    imp,
+                    new_strength,
+                    ts,
+                    self.primary_dim if primary_blob is not None else None,
+                    primary_blob,
+                    int(episode_id),
+                ),
+            )
+            cur.execute("DELETE FROM episodes_fts WHERE episode_id = ?", (int(episode_id),))
+            cur.execute(
+                "INSERT INTO episodes_fts (episode_id, search_text) VALUES (?, ?)",
+                (int(episode_id), search_text),
+            )
+            cur.execute(
+                "DELETE FROM fallback_vectors WHERE item_type = 'episode' AND item_id = ?",
+                (int(episode_id),),
+            )
+            if fallback_blob is not None and vec_dim is not None:
+                cur.execute(
+                    """
+                    INSERT OR REPLACE INTO fallback_vectors
+                        (item_type, item_id, namespace, dim, vector_blob)
+                    VALUES ('episode', ?, ?, ?, ?)
+                    """,
+                    (int(episode_id), namespace, vec_dim, fallback_blob),
+                )
+            self._conn.commit()
+            return True
+
+    def wake_episode(self, episode_id: int, *, now_ts: float | None = None) -> bool:
+        ts = time.time() if now_ts is None else float(now_ts)
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return False
+            cur = self._conn.cursor()
+            row = cur.execute(
+                "SELECT id, strength, reinforce_count, last_reinforced_ts FROM episodes WHERE id = ?",
+                (int(episode_id),),
+            ).fetchone()
+            if row is None:
+                return False
+            new_strength, new_ts = reinforce_state(
+                base_strength=float(row["strength"]),
+                last_reinforced_ts=float(row["last_reinforced_ts"]),
+                now_ts=ts,
+                half_life_days=self.decay.episode_half_life_days,
+                boost=self.decay.reinforce_boost,
+            )
+            cur.execute(
+                "UPDATE episodes SET strength = ?, last_reinforced_ts = ?, reinforce_count = ? WHERE id = ?",
+                (max(new_strength, 1.0), max(new_ts, ts), int(row["reinforce_count"]) + 1, int(episode_id)),
+            )
+            self._conn.commit()
+            return True
+
+    def delete_episode(self, episode_id: int) -> bool:
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return False
+            cur = self._conn.cursor()
+            cur.execute("DELETE FROM episodes WHERE id = ?", (int(episode_id),))
+            deleted = cur.rowcount > 0
+            cur.execute("DELETE FROM episodes_fts WHERE episode_id = ?", (int(episode_id),))
+            cur.execute(
+                "DELETE FROM fallback_vectors WHERE item_type = 'episode' AND item_id = ?",
+                (int(episode_id),),
+            )
+            self._conn.commit()
+            return deleted
+
+    def upsert_profile_manual(
+        self,
+        key: str,
+        value: str,
+        *,
+        evidence: str = "",
+        old_key: str | None = None,
+        source_episode_id: int | None = None,
+        now_ts: float | None = None,
+    ) -> None:
+        clean_key = key.strip()
+        clean_val = value.strip()
+        if not clean_key or not clean_val:
+            raise ValueError("画像键名和内容不能为空")
+        clean_evidence = (evidence or "").strip() or "用户手动设定"
+        clean_old = (old_key or "").strip() if old_key else ""
+        ts = time.time() if now_ts is None else float(now_ts)
+
+        with self._lock:
+            cur = self._conn.cursor()
+            if clean_old and clean_old != clean_key:
+                cur.execute("DELETE FROM profile WHERE key = ?", (clean_old,))
+            cur.execute(
+                """
+                INSERT INTO profile (key, value, evidence, source_episode_id, updated_ts)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    evidence = excluded.evidence,
+                    source_episode_id = excluded.source_episode_id,
+                    updated_ts = excluded.updated_ts
+                """,
+                (clean_key, clean_val, clean_evidence, source_episode_id, ts),
+            )
+            self._conn.commit()
+
+    def delete_profile(self, key: str) -> bool:
+        clean_key = (key or "").strip()
+        if not clean_key:
+            return False
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return False
+            res = self._conn.execute("DELETE FROM profile WHERE key = ?", (clean_key,))
+            self._conn.commit()
+            return res.rowcount > 0
+
+    def export_bundle(self, *, now_ts: float | None = None) -> dict[str, Any]:
+        ts = time.time() if now_ts is None else float(now_ts)
+        data = self.list_all_memories(query="", now_ts=ts)
+        return {
+            "version": 1,
+            "exported_at": round(ts, 3),
+            "facts": data["facts"],
+            "episodes": data["episodes"],
+            "profile": data["profile"],
+        }
+
+    def clear_all(self) -> None:
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return
+            cur = self._conn.cursor()
+            cur.executescript(
+                """
+                DELETE FROM profile;
+                DELETE FROM fallback_vectors;
+                DELETE FROM facts_fts;
+                DELETE FROM facts;
+                DELETE FROM episodes_fts;
+                DELETE FROM episodes;
+                """
+            )
+            self._conn.commit()

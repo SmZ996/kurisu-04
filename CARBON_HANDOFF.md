@@ -69,32 +69,15 @@
 
 ---
 
-## 4. 新会话接手后的立即行动路线（Phase 3 终验过门 → Phase 4 终章）
+## 4. 当前项目里程碑与新会话接手路线（`v1.0.0` 已封板 → `v2.0` 规划与演进）
 
-当前自动化校验基线：**后端 `pytest` `78 passed`；前端 `typecheck` 0 错、`build` 通过、`vitest` `22 passed`、`Electron smoke` 通过**。
+当前 `v1.0.0` 自动化校验稳态基线：**后端 `pytest` `93 passed`；前端 `typecheck` 0 错、`build` 通过、`vitest` `30 passed`（9 files）、`Electron smoke` 通过**，全部 `Phase 0 ~ Phase 4`（`WP-0.1` ~ `WP-4.4` 共 15 张工单）已在 [`NEXT.md`](./NEXT.md) 标记为 `done`（`driver-accepted`）并打上 `v1.0.0` Git 标签。
 
-### 第一步：向驾驶员确认重启后的桌面复测结果（`Phase 3` 封板签收）
-1. 询问或接收驾驶员重启新版 `Kurisu 04 · 红莉栖` 后的两项确认：
-   - 多轮对话后的窗口拖拽、双击再开聊天框、放大右键平移是否已彻底丝滑；
-   - 去掉 `SWP_FRAMECHANGED` 高频诱因后，顶部偶发白条是否已显著消退 / 满意过门。
-2. 一旦驾驶员点头签单（`driver-accepted`）：
-   - 将 [`NEXT.md`](./NEXT.md) 第 2 节台账中 `WP-3.1` 与 `WP-3.2` 的状态正式从 `approved_by_carbon` 更新为 **`done`**。
-   - 询问驾驶员是否需要在进入 `Phase 4` 前先做一次阶段性 `git commit` 存档（记得先获明确许可再提交，且提交前用 `git status` 严查 `config/settings.toml`、`config/persona.custom.json`、`data/`、`logs/` 均被忽略未入暂存区！）。
+### `v1.0.0` 已固化新增基线（防回退补充）
+1. **64 位 Win32 GDI 内存截屏与进程句柄签名（[`screen.py`](./services/core/app/perception/screen.py)、[`fullscreen.py`](./services/core/app/perception/fullscreen.py)）**：`ctypes.WinDLL(..., use_last_error=True)` 显式绑定 `wintypes.HWND / HDC / HBITMAP / HGDIOBJ / HMONITOR / HANDLE`，严禁退回默认 32 位 `c_int` 返回值。
+2. **陪伴优先看屏机制与双向暂退快捷键（[`perception/service.py`](./services/core/app/perception/service.py)、[`tray.ts`](./apps/desktop/src/main/tray.ts)、[`src/main/index.ts`](./apps/desktop/src/main/index.ts)）**：默认关闭“2 次未回话静默 20 分钟”自闭锁（`max_unanswered_proactive_wakes = 0`），托盘提供三档吐槽频率（`high / normal / quiet`）与看屏开关持久化；`Ctrl+Alt+K` 与托盘菜单支持**双向随时安静暂退 / 唤醒回来**（有声告别自然播完再停 WebGL，唤醒后自动 `scrubFramelessWindowGdi` 防白条）。
+3. **记忆防饿死双触发与四标签设置中心（[`memory/engine.py`](./services/core/app/memory/engine.py)、[`memoryTab.ts`](./apps/desktop/src/renderer/settings/memoryTab.ts)）**：短期草稿支持「静默 180s」+「满 12 轮定量异步出队」+「休眠/退出 `flush_pending`」三道保障；设置中心 **Tab 4「记忆与印象」** 支持画像/事实/情景可视化增删改（修改自动重算本机 `bge-m3` 1024 维向量并刷新 FTS5）。
 
-### 第二步：正式派发终章 `Phase 4`（[`BLUEPRINT.md §Phase 4`](./BLUEPRINT.md)）
-`Phase 4` 共两张工单（建议先派 `WP-4.1` 给氦基米，或将 `WP-4.1` 与 `WP-4.2` 后端/前端职责清晰切分派发）：
-
-1. **`WP-4.1`（派给氦基米 `Gemini Helium` · 后端独立）—— 内存差分看屏 + 6 帧拼图 + 反作弊黑屏过滤 + 防打扰冷却 + 番茄钟/待办**：
-   - **允许写入路径**：`services/core/app/perception/**`、`services/core/app/tools/**`、`services/core/app/router/**`（挂接工具与主动看屏触发）、`services/core/app/server.py`（生命周期与开关同步）、`services/core/pyproject.toml`（若需加 `Pillow` / `mss` 等纯二进制 wheel 依赖须先实测 Python 3.14 兼容，或用 Win32 GDI `BitBlt` + `Pillow` 纯内存方案）、`services/core/tests/**`、`NEXT.md`。
-   - **必审硬指标**：
-     - 全程 `io.BytesIO` **零磁盘截图写入**（写单测专门拦截或验证工作目录零图像文件生成）；
-     - 命中 `privacy.window_title_blacklist` / `process_blacklist` 直接跳过不截屏；
-     - 纯黑 / 纯白受保护帧（反作弊/DRM 拦截）自动丢弃不发 API；
-     - `320×180` 灰度差分 > `diff_threshold` 才入队，最多 6 帧拼成带 `#1..#6 + 时间戳` 的 `2×3` 双列网格图送 `Slot B (visual_mind)`，支持模型返回 `[SILENT]` 不打扰；
-     - 连续 `max_unanswered_proactive`（默认 2）次主动搭话未获用户 `user.chat` / `user.touch` 回应即自动静默 `silence_minutes_after_unanswered`（默认 20 分钟）；主动看屏吐槽只进 Layer 0 短期缓冲，**绝不写入长期记忆 SQLite**；
-     - 托盘/前端 `system.toggle(target="proactive_screen")` 实时启停后台看屏任务；
-     - 顺手补齐 `app/tools/` 番茄钟/定时提醒（到期主动下发 `alert` 表情 + `notice` 动作语音/气泡）与待办事项读写工具（绑定 `Slot D tool_planner`）。
-
-2. **`WP-4.2`（氦基米后端 + 氖基米前端 → 碳基米与驾驶员终验）—— 全屏游戏/专注程序检测 → 自然询问 → 陪玩模式 / 安静暂退闭环**：
-   - **后端（氦基米）**：Win32 `GetForegroundWindow` + `GetWindowRect` + 进程名监测无边框全屏游戏及专注名单（带 3~5 秒防抖防 `Alt+Tab` 误触，支持 `remember_for_app` 会话/持久化记忆）；首次命中由 `Slot C` 生成贴合该程序名的红莉栖口吻询问并下发 `assistant.confirm_prompt`；用户回 `yes` 时下发 `assistant.state(status="companion_game")` + `window.control(action="move_to_corner")`，并将看屏提示词切为 `scene_game_companion`、同时把本地 Ollama `bge-m3` 切为 `cpu_onnx`（`num_gpu=0` 零显存）；用户回 `no` 时礼貌告别后下发 `assistant.state(status="hibernated")` + `window.control(action="hide_hibernate")`，完全暂停后台截屏，仅保留轻量进程退出轮询——一旦游戏关闭立即下发 `window.control(action="restore_show")` 并自然打招呼欢迎回来！
-   - **前端（氖基米）**：Phase 1 已在 `ConfirmBar`、`src/main/index.ts` 与 `src/renderer/main.ts` 预置了 `assistant.confirm_prompt`、`F8/F9` 临时全局快捷键（选完即刻 `unregister` 绝不占游戏键位）、`move_to_corner`（角落防误触穿透）与 `hide_hibernate`（1.5s 告别延迟后隐藏并 `controller.pause()` 停 WebGL 0 GPU）；需核对补充托盘随时手动开启/退出「主动看屏陪伴」开关（若尚未暴露在托盘菜单）及从休眠态恢复时的状态同步，**严禁改动 `Win32MouseBridge` 核心点击/拖拽链路与三标签设置中心**。
+### `v2.0` 洁净室版权红线提醒
+- 驾驶员提供的功能性参考项目 `https://github.com/Lucas1479/Amadeus`（`Code-Amadeus/Amadeus`）采用 **`AGPL-3.0`** 协议：**仅在产品交互与功能形态层面做洁净室对标参考，严禁复制其任何源码、配置文件或提示词文本**（与 `MaiBot`、`eidolon-sc` 同级执行）。
+- 进入 `v2.0` 任何代码开发前，必须先经驾驶员确认 `v2.0` 蓝图与工单划分，再按「碳基米统筹审核 + 氦基米后端 + 氖基米前端」三模型物理隔离白名单推进。

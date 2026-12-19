@@ -224,6 +224,12 @@ class RuntimeConfigStore:
             cfg = self._data.get("stt", {})
             return copy.deepcopy(cfg) if isinstance(cfg, dict) else {}
 
+    def get_perception_config(self) -> dict[str, Any]:
+        """Return a deep copy of `[perception]` section (or empty dict)."""
+        with self._lock:
+            cfg = self._data.get("perception", {})
+            return copy.deepcopy(cfg) if isinstance(cfg, dict) else {}
+
     def get_slot_config(self, slot_name: str) -> dict[str, Any]:
         """Return a deep copy of `[models.slots.<slot_name>]` (or empty dict)."""
         with self._lock:

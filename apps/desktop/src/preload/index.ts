@@ -16,6 +16,9 @@ import {
   type LlmSettingsSavePayload,
   type LlmSettingsView,
   type LocalFilesReadResult,
+  type MemoryExportResult,
+  type MemoryListView,
+  type MemoryMutatePayload,
   type PersonaSavePayload,
   type PersonaSettingsView,
   type PhysicalDragEndedInfo,
@@ -90,6 +93,22 @@ const bridge: KurisuDesktopBridge = {
 
   setCompanionClickThrough: (active: boolean) => {
     ipcRenderer.send(IPC_CHANNELS.SET_COMPANION_THROUGH, active);
+  },
+
+  setCompanionMode: (active: boolean) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_COMPANION_MODE, active);
+  },
+
+  setProactiveScreen: (enabled: boolean) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_PROACTIVE_SCREEN, enabled);
+  },
+
+  wakeFromHibernate: () => {
+    ipcRenderer.send(IPC_CHANNELS.WAKE_FROM_HIBERNATE);
+  },
+
+  exitCompanionMode: () => {
+    ipcRenderer.send(IPC_CHANNELS.EXIT_COMPANION_MODE);
   },
 
   setBubbleOnlyMute: (muted: boolean) => {
@@ -262,6 +281,15 @@ const bridge: KurisuDesktopBridge = {
 
   testAudioSettings: (payload: AudioTestPayload) =>
     ipcRenderer.invoke(IPC_CHANNELS.TEST_AUDIO_SETTINGS, payload) as Promise<AudioTestResult>,
+
+  getMemories: (query?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_MEMORIES, query) as Promise<MemoryListView>,
+
+  mutateMemory: (payload: MemoryMutatePayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MUTATE_MEMORY, payload) as Promise<MemoryListView>,
+
+  exportMemories: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.EXPORT_MEMORIES) as Promise<MemoryExportResult>,
 
   reportSmokeStatus: (status) => {
     ipcRenderer.send(IPC_CHANNELS.SMOKE_STATUS, status);

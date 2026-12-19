@@ -95,6 +95,10 @@ class MemoryArchivist:
         slot = self.config.get_slot_config("memory_archivist")
         return max(1.0, float(slot.get("idle_trigger_seconds", 180)))
 
+    def batch_trigger_turns(self) -> int:
+        mem_cfg = self.config.raw().get("memory", {}) or {}
+        return max(4, int(mem_cfg.get("batch_trigger_turns", 12)))
+
     def _build_candidates(self) -> list[ProviderTarget]:
         targets: list[ProviderTarget] = []
         for entry in self.config.resolve_slot_targets("memory_archivist"):
@@ -157,17 +161,29 @@ class MemoryArchivist:
             return {"archived": False, "reason": "busy"}
 
         async with self._run_lock:
-            if len(self.buffer) == 0:
+            buf_len = len(self.buffer)
+            if buf_len == 0:
                 return {"archived": False, "reason": "empty"}
 
             idle_elapsed = ts - self.buffer.last_active_ts
-            if not force and idle_elapsed < self.idle_trigger_seconds():
+            batch_threshold = self.batch_trigger_turns()
+            is_idle_due = idle_elapsed >= self.idle_trigger_seconds()
+            is_batch_due = buf_len >= batch_threshold
+
+            if not force and not is_idle_due and not is_batch_due:
                 return {"archived": False, "reason": "not_idle", "idle_sec": idle_elapsed}
 
             if not self._build_candidates():
                 return {"archived": False, "reason": "missing_api_key"}
 
-            turns = self.buffer.pop_all()
+            if force or is_idle_due:
+                batch_limit = 20
+                trigger_reason = "force" if force else "idle"
+            else:
+                batch_limit = batch_threshold
+                trigger_reason = "batch"
+
+            turns = self.buffer.pop_batch(batch_limit)
             if not turns:
                 return {"archived": False, "reason": "empty"}
 
@@ -238,7 +254,9 @@ class MemoryArchivist:
 
             return {
                 "archived": True,
+                "trigger": trigger_reason,
                 "turns_archived": len(turns),
+                "remaining_buffered_turns": len(self.buffer),
                 "episode_id": episode_id,
                 "facts_added": facts_added,
                 "facts_deduped": facts_deduped,

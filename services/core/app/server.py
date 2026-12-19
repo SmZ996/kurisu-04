@@ -17,21 +17,25 @@ from fastapi.responses import JSONResponse
 from app.config import RuntimeConfigStore
 from app.memory import FourLayerMemoryEngine
 from app.mock_handlers import (
-    build_confirm_reply_responses,
     build_touch_responses,
 )
+from app.perception import PerceptionService
+from app.prompts.kurisu import get_pomodoro_complete_ja, get_pomodoro_complete_reply
 from app.prompts.persona_store import DEFAULT_PERSONA_STORE, PersonaStore
 from app.router import MultiModelRouter
 from app.stt import DisabledSTTProvider, STTProvider
+from app.tools import PomodoroManager, TodoStore, build_productivity_tool_registry
 from app.tts import TTSService
 from app.settings_manager import (
     fetch_available_models,
     get_audio_settings_view,
     get_llm_settings_view,
+    get_perception_settings_view,
     probe_audio_tts,
     probe_llm_endpoint,
     save_audio_settings,
     save_llm_settings,
+    save_perception_settings,
 )
 from app.protocol import (
     AssistantPerformMessage,
@@ -66,6 +70,9 @@ class GatewayState:
     memory: FourLayerMemoryEngine | None = None
     tts: TTSService | None = None
     stt: STTProvider = field(default_factory=DisabledSTTProvider)
+    perception: PerceptionService | None = None
+    todos: TodoStore | None = None
+    pomodoro: PomodoroManager | None = None
     connections: set[WebSocket] = field(default_factory=set)
     assistant_status: str = "idle"
     invalid_inbound_count: int = 0
@@ -131,6 +138,10 @@ def create_app(
     persona_store: PersonaStore | None = None,
     tts_service: TTSService | None = None,
     stt_provider: STTProvider | None = None,
+    perception_service: PerceptionService | None = None,
+    todo_store: TodoStore | None = None,
+    pomodoro_manager: PomodoroManager | None = None,
+    start_perception_loops: bool = True,
 ) -> FastAPI:
     store = config_store if config_store is not None else RuntimeConfigStore()
     active_persona = persona_store if persona_store is not None else DEFAULT_PERSONA_STORE
@@ -140,6 +151,8 @@ def create_app(
         else (router.tts_service if router is not None else TTSService(store))
     )
     active_stt: STTProvider = stt_provider if stt_provider is not None else DisabledSTTProvider()
+    active_todos = todo_store if todo_store is not None else TodoStore()
+    active_pomodoro = pomodoro_manager if pomodoro_manager is not None else PomodoroManager()
     active_memory: FourLayerMemoryEngine | None = memory_engine
     owns_memory = False
     if active_memory is None and router is None:
@@ -152,12 +165,35 @@ def create_app(
         else MultiModelRouter(
             store,
             memory_provider=active_memory,
+            tool_registry=build_productivity_tool_registry(
+                store,
+                todo_store=active_todos,
+                pomodoro_manager=active_pomodoro,
+            ),
             persona_store=active_persona,
             tts_service=active_tts,
         )
     )
+    if router is not None and (todo_store is not None or pomodoro_manager is not None):
+        active_router.set_tool_registry(
+            build_productivity_tool_registry(
+                store,
+                todo_store=active_todos,
+                pomodoro_manager=active_pomodoro,
+            )
+        )
     if active_memory is not None and router is not None and memory_engine is not None:
         active_router.set_memory_provider(active_memory)
+
+    active_perception = (
+        perception_service
+        if perception_service is not None
+        else PerceptionService(
+            store,
+            active_router,
+            memory_engine=active_memory,
+        )
+    )
 
     state = GatewayState(
         config=store,
@@ -165,15 +201,55 @@ def create_app(
         memory=active_memory,
         tts=active_tts,
         stt=active_stt,
+        perception=active_perception,
+        todos=active_todos,
+        pomodoro=active_pomodoro,
     )
+    active_perception.set_broadcast(state.broadcast)
+
+    async def _on_pomodoro_complete(label: str, duration_sec: float) -> None:
+        text = get_pomodoro_complete_reply(label, duration_sec, persona_store=active_persona)
+        await state.broadcast(
+            AssistantStateMessage(
+                id=_new_id("srv"),
+                ts=round(time.time(), 3),
+                payload=AssistantStatePayload(status="speaking"),
+            )
+        )
+        perf_msg = await active_router.emit_single_perform(
+            text,
+            spoken_text=get_pomodoro_complete_ja(),
+            expression="alert",
+            motion="notice",
+            utterance_id=_new_id("timer"),
+        )
+        await state.broadcast(perf_msg)
+        restore_status = (
+            "companion_game"
+            if state.perception is not None and state.perception.mode == "companion_game"
+            else "idle"
+        )
+        await state.broadcast(
+            AssistantStateMessage(
+                id=_new_id("srv"),
+                ts=round(time.time(), 3),
+                payload=AssistantStatePayload(status=restore_status),
+            )
+        )
+
+    active_pomodoro.set_on_complete(_on_pomodoro_complete)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if active_memory is not None:
             await active_memory.start()
+        if start_perception_loops and perception_service is None:
+            await active_perception.start()
         try:
             yield
         finally:
+            await active_pomodoro.stop()
+            await active_perception.stop()
             if active_memory is not None and owns_memory:
                 await active_memory.stop()
 
@@ -184,6 +260,9 @@ def create_app(
     app.state.memory = active_memory
     app.state.tts = active_tts
     app.state.stt = active_stt
+    app.state.perception = active_perception
+    app.state.todos = active_todos
+    app.state.pomodoro = active_pomodoro
 
     ws_path = store.ws_path
 
@@ -200,6 +279,8 @@ def create_app(
             "memory": state.memory.stats() if state.memory is not None else None,
             "tts": state.tts.health_status() if state.tts is not None else None,
             "stt": state.stt.health_status(),
+            "perception": state.perception.health_status() if state.perception is not None else None,
+            "pomodoro": state.pomodoro.status() if state.pomodoro is not None else None,
             "runtime": snap["runtime"],
             "ws_path": ws_path,
         }
@@ -253,6 +334,181 @@ def create_app(
     async def test_llm_settings(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
         return await probe_llm_endpoint(state.config, body)
 
+    def _memory_snapshot_payload(query: str = "") -> dict[str, Any]:
+        mem = state.memory
+        if mem is None:
+            return {
+                "ok": True,
+                "stats": {
+                    "memory_active": False,
+                    "bge_m3_detected": False,
+                    "embedding_device": "none",
+                    "embedding_detail": None,
+                    "buffered_turns": 0,
+                    "batch_trigger_turns": 12,
+                    "idle_trigger_seconds": 180,
+                    "episodes_count": 0,
+                    "facts_count": 0,
+                    "profile_count": 0,
+                },
+                "facts": [],
+                "episodes": [],
+                "profile": [],
+            }
+        data = mem.list_all_memories(query=query)
+        return {
+            "ok": True,
+            "stats": mem.management_stats(),
+            "facts": data["facts"],
+            "episodes": data["episodes"],
+            "profile": data["profile"],
+        }
+
+    def _require_int_id(body: dict[str, Any]) -> int:
+        raw_id = body.get("id")
+        if isinstance(raw_id, bool) or raw_id is None:
+            raise ValueError("缺少有效的条目 ID")
+        try:
+            val = int(raw_id)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("条目 ID 必须为整数") from exc
+        if val <= 0:
+            raise ValueError("条目 ID 必须大于 0")
+        return val
+
+    @app.get("/api/memories")
+    async def get_memories(q: str = Query(default="")) -> dict[str, Any]:
+        return _memory_snapshot_payload(query=q)
+
+    @app.get("/api/memories/export")
+    async def export_memories() -> dict[str, Any]:
+        if state.memory is None:
+            return {
+                "ok": True,
+                "bundle": {
+                    "version": 1,
+                    "exported_at": round(time.time(), 3),
+                    "facts": [],
+                    "episodes": [],
+                    "profile": [],
+                },
+            }
+        return {"ok": True, "bundle": state.memory.export_bundle()}
+
+    @app.post("/api/memories/mutate")
+    async def mutate_memories(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        mem = state.memory
+        if mem is None:
+            return JSONResponse(
+                status_code=422,
+                content={"ok": False, "error": "长期记忆引擎未挂载"},
+            )
+        if not isinstance(body, dict):
+            return JSONResponse(
+                status_code=422,
+                content={"ok": False, "error": "请求体必须为 JSON 对象"},
+            )
+
+        action = str(body.get("action") or "").strip()
+        try:
+            if action == "archive_now":
+                if len(mem.buffer) == 0:
+                    detail = "当前草稿缓冲为空，无需归档"
+                else:
+                    res = await mem.run_archivist_once(force=True)
+                    if res.get("archived"):
+                        detail = (
+                            f"已归档 {res.get('turns_archived', 0)} 轮对话"
+                            f"（新增事实 {res.get('facts_added', 0)}，去重 {res.get('facts_deduped', 0)}，"
+                            f"画像更新 {res.get('profile_updated', 0)}）"
+                        )
+                    else:
+                        detail = f"未执行归档：{res.get('reason', '未知原因')}"
+            elif action == "add_fact":
+                content = str(body.get("content") or "").strip()
+                topic = str(body.get("topic") or "general").strip() or "general"
+                fid, deduped = await mem.add_fact_manual(content, topic=topic)
+                detail = f"事实已强化去重（#{fid}）" if deduped else f"已新增事实（#{fid}）"
+            elif action == "update_fact":
+                fid = _require_int_id(body)
+                content = str(body.get("content") or "").strip()
+                topic = str(body.get("topic") or "general").strip() or "general"
+                if not await mem.update_fact(fid, content, topic=topic):
+                    raise ValueError(f"未找到事实条目 #{fid}")
+                detail = f"已更新事实 #{fid} 并重算索引与向量"
+            elif action == "wake_fact":
+                fid = _require_int_id(body)
+                if not mem.wake_fact(fid):
+                    raise ValueError(f"未找到事实条目 #{fid}")
+                detail = f"已唤醒事实 #{fid}"
+            elif action == "delete_fact":
+                fid = _require_int_id(body)
+                if not mem.delete_fact(fid):
+                    raise ValueError(f"未找到事实条目 #{fid}")
+                detail = f"已删除事实 #{fid}"
+            elif action == "add_episode":
+                summary = str(body.get("summary") or "").strip()
+                importance = float(body.get("importance", 0.6))
+                eid = await mem.add_episode_manual(summary, importance=importance)
+                detail = f"已新增情景记忆（#{eid}）"
+            elif action == "update_episode":
+                eid = _require_int_id(body)
+                summary = str(body.get("summary") or "").strip()
+                importance = float(body.get("importance", 0.6))
+                if not await mem.update_episode(eid, summary, importance=importance):
+                    raise ValueError(f"未找到情景记忆 #{eid}")
+                detail = f"已更新情景记忆 #{eid} 并重算索引与向量"
+            elif action == "wake_episode":
+                eid = _require_int_id(body)
+                if not mem.wake_episode(eid):
+                    raise ValueError(f"未找到情景记忆 #{eid}")
+                detail = f"已唤醒情景记忆 #{eid}"
+            elif action == "delete_episode":
+                eid = _require_int_id(body)
+                if not mem.delete_episode(eid):
+                    raise ValueError(f"未找到情景记忆 #{eid}")
+                detail = f"已删除情景记忆 #{eid}"
+            elif action == "upsert_profile":
+                key = str(body.get("key") or "").strip()
+                value = str(body.get("value") or "").strip()
+                evidence = str(body.get("evidence") or "")
+                old_key = str(body.get("old_key") or "").strip() or None
+                mem.upsert_profile_manual(key, value, evidence=evidence, old_key=old_key)
+                if old_key and old_key != key:
+                    detail = f"已将画像键「{old_key}」重命名为「{key}」"
+                else:
+                    detail = f"已保存画像「{key}」"
+            elif action == "delete_profile":
+                key = str(body.get("key") or "").strip()
+                if not key:
+                    raise ValueError("缺少画像键名 key")
+                if not mem.delete_profile(key):
+                    raise ValueError(f"未找到画像「{key}」")
+                detail = f"已删除画像「{key}」"
+            elif action == "import_bundle":
+                bundle = body.get("bundle")
+                merge = bool(body.get("merge", True))
+                counts = await mem.import_bundle(bundle, merge=merge)
+                mode_text = "合并导入" if merge else "覆盖导入"
+                detail = (
+                    f"{mode_text}完成：事实 {counts['facts']} 条、"
+                    f"情景 {counts['episodes']} 条、画像 {counts['profile']} 条"
+                )
+            elif action == "clear_all":
+                mem.clear_all()
+                detail = "已清空全部长期记忆与草稿缓冲"
+            else:
+                raise ValueError(f"不支持的记忆操作：{action!r}")
+        except ValueError as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"ok": False, "error": str(exc)},
+            )
+
+        payload = _memory_snapshot_payload()
+        payload["action_detail"] = detail
+        return JSONResponse(status_code=200, content=payload)
+
     @app.get("/api/settings/audio")
     async def get_audio_settings() -> dict[str, Any]:
         return get_audio_settings_view(state.config, state.stt)
@@ -288,6 +544,33 @@ def create_app(
             delivered = await state.broadcast(perform_msg)
             result["delivered_clients"] = delivered
         return result
+
+    @app.get("/api/settings/perception")
+    async def get_perception_settings() -> dict[str, Any]:
+        return get_perception_settings_view(state.config)
+
+    @app.post("/api/settings/perception")
+    async def update_perception_settings(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        try:
+            view = save_perception_settings(state.config, body)
+            if state.perception is not None:
+                state.perception.on_user_interaction()
+                if "proactive_screen_enabled" in body:
+                    state.perception.set_proactive_enabled(bool(body["proactive_screen_enabled"]))
+            return JSONResponse(status_code=200, content=view)
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+
+    @app.post("/api/perception/action")
+    async def perception_action(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        if state.perception is None:
+            return JSONResponse(status_code=503, content={"ok": False, "error": "Perception unavailable"})
+        action = str(body.get("action") or "").strip()
+        try:
+            result = await state.perception.handle_manual_action(action)
+            return JSONResponse(status_code=200, content=result)
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
 
     @app.post("/api/window/harden")
     async def harden_frameless_windows(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
@@ -436,16 +719,25 @@ def create_app(
                                 ),
                             )
                         )
+                    elif msg.payload.target == "proactive_screen" and state.perception is not None:
+                        state.perception.set_proactive_enabled(bool(msg.payload.value))
                 elif isinstance(msg, UserTouchMessage):
+                    if state.perception is not None:
+                        state.perception.on_user_interaction()
                     for reply_msg in build_touch_responses(msg):
                         await state.send_to_client(websocket, reply_msg)
                 elif isinstance(msg, UserChatMessage):
+                    if state.perception is not None:
+                        state.perception.on_user_interaction()
                     async for reply_msg in state.router.stream_chat_events(msg):
                         await state.send_to_client(websocket, reply_msg)
                 elif isinstance(msg, UserConfirmReplyMessage):
                     state.record_confirm_reply(msg)
-                    for reply_msg in build_confirm_reply_responses(msg):
-                        await state.send_to_client(websocket, reply_msg)
+                    if state.perception is not None:
+                        state.perception.on_user_interaction()
+                        replies = await state.perception.handle_confirm_reply(msg)
+                        for reply_msg in replies:
+                            await state.send_to_client(websocket, reply_msg)
         except WebSocketDisconnect:
             logger.info("WS client disconnected")
         finally:

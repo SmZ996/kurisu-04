@@ -179,6 +179,8 @@ fact_half_life_days = 60.0
 reinforce_boost = 0.35
 freeze_threshold = 0.12
 dedup_similarity_threshold = 0.90
+# Quantitative batch archive trigger: archive earliest N turns even during continuous chat (min 4)
+batch_trigger_turns = 12
 
 [tts]
 # Allowed: "bubble_only" | "fish_audio" | "gpt_sovits"
@@ -224,18 +226,20 @@ provider = "disabled"
 
 [perception]
 proactive_screen_enabled = false
+# Banter frequency tier: "high" (~25-35s lively) | "normal" (~40-65s natural, default) | "quiet" (~90-180s restrained)
+banter_frequency = "normal"
 # Capture & diff pipeline (in-memory BytesIO only; NEVER written to disk)
-sample_interval_sec = 10.0
+sample_interval_sec = 8.0
 thumbnail_width = 320
 thumbnail_height = 180
-diff_threshold = 0.06
+diff_threshold = 0.05
 black_frame_luma_max = 6.0
 white_frame_luma_min = 249.0
 timeline_max_frames = 6
-min_changed_frames_to_send = 3
-send_cooldown_sec = 90.0
-# Anti-annoyance silence guard (DESIGN.md §2.3)
-max_unanswered_proactive_wakes = 2
+min_changed_frames_to_send = 2
+send_cooldown_sec = 65.0
+# Unanswered-proactive auto-silence (0 = disabled so Kurisu keeps accompanying even when user is busy/not replying)
+max_unanswered_proactive_wakes = 0
 proactive_silence_seconds = 1200
 
 # Process/window title substring blacklist (case-insensitive) - skipped without capturing

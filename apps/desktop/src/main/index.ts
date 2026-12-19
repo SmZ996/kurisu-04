@@ -16,11 +16,13 @@ import {
   type AudioSettingsSavePayload,
   type AudioSettingsView,
   type AudioTestPayload,
+  type BanterFrequency,
   type ChatSubmissionPayload,
   type CursorBroadcastPayload,
   type DesktopStateSnapshot,
   type LlmProbePayload,
   type LlmSettingsSavePayload,
+  type MemoryMutatePayload,
   type PersonaSavePayload,
   type RendererHoverReport,
   type SettingsTabName,
@@ -108,18 +110,24 @@ const physicalButtonHeld: Record<PhysicalMouseButton, boolean> = {
 let latestHoverReport: (RendererHoverReport & { updatedAt: number }) | null = null;
 let confirmShortcutsRegistered = false;
 let activeInputShortcut: string | null = null;
+let activeRestoreShortcut: string | null = null;
 let smokeTimeoutTimer: NodeJS.Timeout | null = null;
 let quitCleanupDone = false;
 
-function readConfiguredToggleInputShortcut(repoRoot: string): string {
+function readConfiguredShortcutKey(
+  repoRoot: string,
+  keyName: 'toggle_input' | 'restore_assistant',
+  fallback: string
+): string {
+  const keyPattern = new RegExp(`^\\s*${keyName}\\s*=\\s*["']([^"']+)["']`, 'm');
   for (const rel of ['config/settings.toml', 'config/settings.example.toml']) {
     const full = path.resolve(repoRoot, rel);
     if (!fs.existsSync(full)) continue;
     try {
       const content = fs.readFileSync(full, 'utf8');
-      const sectionMatch = content.match(/\[shortcuts\]([\s\S]*?)(?:\n\[|$)/);
+      const sectionMatch = content.match(/\[shortcuts\]([\s\S]*?)(?:\r?\n\[|$)/);
       if (!sectionMatch) continue;
-      const keyMatch = sectionMatch[1].match(/^\s*toggle_input\s*=\s*["']([^"']+)["']/m);
+      const keyMatch = sectionMatch[1].match(keyPattern);
       if (keyMatch && keyMatch[1].trim()) {
         return keyMatch[1].trim();
       }
@@ -127,7 +135,56 @@ function readConfiguredToggleInputShortcut(repoRoot: string): string {
       // ignore malformed user file and fall back cleanly
     }
   }
-  return 'Alt+Space';
+  return fallback;
+}
+
+function readConfiguredToggleInputShortcut(repoRoot: string): string {
+  return readConfiguredShortcutKey(repoRoot, 'toggle_input', 'Alt+Space');
+}
+
+function readConfiguredRestoreShortcut(repoRoot: string): string {
+  return readConfiguredShortcutKey(repoRoot, 'restore_assistant', 'Ctrl+Alt+K');
+}
+
+function readInitialPerceptionConfig(repoRoot: string): {
+  proactiveScreen: boolean;
+  banterFrequency: BanterFrequency;
+} {
+  let proactiveScreen = false;
+  let banterFrequency: BanterFrequency = 'normal';
+  let foundProactive = false;
+  let foundFreq = false;
+
+  for (const rel of ['config/settings.toml', 'config/settings.example.toml']) {
+    const full = path.resolve(repoRoot, rel);
+    if (!fs.existsSync(full)) continue;
+    try {
+      const content = fs.readFileSync(full, 'utf8');
+      const sectionMatch = content.match(/\[perception\]([\s\S]*?)(?:\r?\n\[|$)/);
+      if (!sectionMatch) continue;
+      if (!foundProactive) {
+        const m = sectionMatch[1].match(/^\s*proactive_screen_enabled\s*=\s*(true|false)/m);
+        if (m) {
+          proactiveScreen = m[1] === 'true';
+          foundProactive = true;
+        }
+      }
+      if (!foundFreq) {
+        const fm = sectionMatch[1].match(/^\s*banter_frequency\s*=\s*["']([^"']+)["']/m);
+        if (fm) {
+          const cand = fm[1].trim().toLowerCase();
+          if (cand === 'high' || cand === 'normal' || cand === 'quiet') {
+            banterFrequency = cand;
+            foundFreq = true;
+          }
+        }
+      }
+      if (foundProactive && foundFreq) break;
+    } catch {
+      // ignore malformed user file and fall back cleanly
+    }
+  }
+  return { proactiveScreen, banterFrequency };
 }
 
 function readInitialAudioConfig(repoRoot: string): {
@@ -180,11 +237,15 @@ function readInitialAudioConfig(repoRoot: string): {
 }
 
 const initialAudioConfig = readInitialAudioConfig(REPO_ROOT);
+const initialPerceptionConfig = readInitialPerceptionConfig(REPO_ROOT);
 
 const state: DesktopStateSnapshot = {
   fps: 60,
   lockedClickThrough: false,
   companionClickThrough: false,
+  companionMode: false,
+  proactiveScreen: initialPerceptionConfig.proactiveScreen,
+  banterFrequency: initialPerceptionConfig.banterFrequency,
   bubbleOnlyMute: initialAudioConfig.ttsMode === 'bubble_only',
   ttsMode: initialAudioConfig.ttsMode,
   showBubbleWithVoice: initialAudioConfig.showBubbleWithVoice,
@@ -476,24 +537,87 @@ function moveWindowToSafeCorner(): void {
   }
 }
 
+async function notifyBackendPerceptionAction(
+  action: 'wake_restore' | 'exit_companion' | 'sleep_hibernate'
+): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1800);
+  try {
+    const resp = await fetch('http://127.0.0.1:18765/api/perception/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+      signal: controller.signal
+    });
+    return resp.ok;
+  } catch {
+    // Backend offline, 404, or timed out: return false so local fallback takes over cleanly
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let manualSleepInFlight = false;
+
+async function triggerManualSleepHibernate(): Promise<void> {
+  if (state.hibernated || manualSleepInFlight) return;
+  manualSleepInFlight = true;
+  try {
+    const handledByBackend = await notifyBackendPerceptionAction('sleep_hibernate');
+    if (!handledByBackend) {
+      // Offline local fallback: hide immediately & stop WebGL rendering
+      applyWindowAction('hide_hibernate');
+    }
+  } finally {
+    manualSleepInFlight = false;
+  }
+}
+
+function triggerManualWakeRestore(): void {
+  void notifyBackendPerceptionAction('wake_restore');
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  state.hibernated = false;
+  state.companionMode = false;
+  state.companionClickThrough = false;
+  mainWindow.showInactive();
+  scrubFramelessWindowGdi(mainWindow);
+  resyncMainWindowInteractivity();
+  broadcastState('user');
+}
+
+function triggerManualExitCompanion(): void {
+  void notifyBackendPerceptionAction('exit_companion');
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  state.companionMode = false;
+  state.companionClickThrough = false;
+  resyncMainWindowInteractivity();
+  broadcastState('user');
+}
+
 function applyWindowAction(action: WindowAction, fps?: FpsOption): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (action === 'move_to_corner') {
     moveWindowToSafeCorner();
+    state.companionMode = true;
     state.companionClickThrough = true;
     applyIgnoreMouse(true);
     broadcastState('server');
   } else if (action === 'hide_hibernate') {
     finishPhysicalDrag(false);
     state.hibernated = true;
+    state.companionMode = false;
+    state.companionClickThrough = false;
     unregisterConfirmShortcuts();
     hideInputWindow();
     mainWindow.hide();
     broadcastState('server');
   } else if (action === 'restore_show') {
     state.hibernated = false;
+    state.companionMode = false;
     state.companionClickThrough = false;
     mainWindow.showInactive();
+    scrubFramelessWindowGdi(mainWindow);
     resyncMainWindowInteractivity();
     broadcastState('server');
   } else if (action === 'set_fps' && (fps === 30 || fps === 60)) {
@@ -555,6 +679,38 @@ function unregisterInputShortcut(): void {
     // ignore cleanup errors on exit
   }
   activeInputShortcut = null;
+}
+
+function registerRestoreShortcut(): string {
+  const configured = readConfiguredRestoreShortcut(REPO_ROOT);
+  if (IS_SMOKE_TEST || IS_E2E_SMOKE) return configured;
+  unregisterRestoreShortcut();
+  try {
+    if (globalShortcut.register(configured, () => {
+      if (state.hibernated) {
+        triggerManualWakeRestore();
+      } else {
+        void triggerManualSleepHibernate();
+      }
+    })) {
+      activeRestoreShortcut = configured;
+      return configured;
+    }
+  } catch {
+    // ignore conflict if another app holds the hotkey
+  }
+  activeRestoreShortcut = null;
+  return configured;
+}
+
+function unregisterRestoreShortcut(): void {
+  if (!activeRestoreShortcut) return;
+  try {
+    globalShortcut.unregister(activeRestoreShortcut);
+  } catch {
+    // ignore cleanup errors on exit
+  }
+  activeRestoreShortcut = null;
 }
 
 function positionInputWindow(): void {
@@ -740,8 +896,8 @@ function openSettingsWindow(tab: SettingsTabName = 'persona'): void {
   }
 
   const display = screen.getPrimaryDisplay();
-  const winW = 760;
-  const winH = 720;
+  const winW = 820;
+  const winH = 740;
   const x = Math.round(display.workArea.x + (display.workArea.width - winW) / 2);
   const y = Math.round(display.workArea.y + (display.workArea.height - winH) / 2);
 
@@ -1242,6 +1398,42 @@ function setupIpc(): void {
     }
   });
 
+  ipcMain.on(IPC_CHANNELS.SET_COMPANION_MODE, (_event, active: boolean) => {
+    const next = Boolean(active);
+    const nextThrough = next;
+    if (state.companionMode !== next || state.companionClickThrough !== nextThrough) {
+      state.companionMode = next;
+      state.companionClickThrough = nextThrough;
+      if (nextThrough) {
+        applyIgnoreMouse(true);
+      } else {
+        resyncMainWindowInteractivity();
+      }
+      broadcastState('server');
+    }
+  });
+
+  ipcMain.on(IPC_CHANNELS.SET_PROACTIVE_SCREEN, (_event, enabled: boolean) => {
+    const next = Boolean(enabled);
+    if (state.proactiveScreen !== next) {
+      state.proactiveScreen = next;
+      broadcastState('user');
+      void callBackendJson('/api/settings/perception', 'POST', {
+        proactive_screen_enabled: next
+      }).catch(() => {
+        // WS system.toggle already updated runtime memory; ignore offline persistence errors
+      });
+    }
+  });
+
+  ipcMain.on(IPC_CHANNELS.WAKE_FROM_HIBERNATE, () => {
+    triggerManualWakeRestore();
+  });
+
+  ipcMain.on(IPC_CHANNELS.EXIT_COMPANION_MODE, () => {
+    triggerManualExitCompanion();
+  });
+
   ipcMain.on(IPC_CHANNELS.SET_BUBBLE_MUTE, (_event, muted: boolean) => {
     const isMuted = Boolean(muted);
     const nextMode: TtsMode = isMuted ? 'bubble_only' : 'fish_audio';
@@ -1341,7 +1533,7 @@ function setupIpc(): void {
 
   ipcMain.on(IPC_CHANNELS.OPEN_SETTINGS_WINDOW, (_event, tab?: SettingsTabName) => {
     const resolvedTab: SettingsTabName =
-      tab === 'api' || tab === 'audio' ? tab : 'persona';
+      tab === 'api' || tab === 'audio' || tab === 'memory' ? tab : 'persona';
     openSettingsWindow(resolvedTab);
   });
 
@@ -1506,6 +1698,52 @@ function setupIpc(): void {
     }
   });
 
+  ipcMain.handle(IPC_CHANNELS.GET_MEMORIES, async (_event, query?: string) => {
+    try {
+      const trimmed = typeof query === 'string' ? query.trim() : '';
+      const urlPath = trimmed
+        ? `/api/memories?q=${encodeURIComponent(trimmed)}`
+        : '/api/memories';
+      return await callBackendJson(urlPath, 'GET');
+    } catch (err) {
+      return {
+        ok: false,
+        facts: [],
+        episodes: [],
+        profile: [],
+        error: `无法读取记忆库：${err instanceof Error ? err.message : String(err)}`
+      };
+    }
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.MUTATE_MEMORY,
+    async (_event, payload: MemoryMutatePayload) => {
+      try {
+        return await callBackendJson('/api/memories/mutate', 'POST', payload);
+      } catch (err) {
+        return {
+          ok: false,
+          facts: [],
+          episodes: [],
+          profile: [],
+          error: `修改记忆失败：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(IPC_CHANNELS.EXPORT_MEMORIES, async () => {
+    try {
+      return await callBackendJson('/api/memories/export', 'GET');
+    } catch (err) {
+      return {
+        ok: false,
+        error: `导出记忆备份失败：${err instanceof Error ? err.message : String(err)}`
+      };
+    }
+  });
+
   ipcMain.on(IPC_CHANNELS.SMOKE_STATUS, (_event, report) => {
     if (!IS_SMOKE_TEST) return;
     if (smokeTimeoutTimer) {
@@ -1572,6 +1810,7 @@ if (!hasSingleInstanceLock) {
 
   if (!IS_SMOKE_TEST) {
     const shortcutLabel = registerInputShortcut();
+    const restoreShortcutLabel = registerRestoreShortcut();
     trayManager = new KurisuTrayManager(
       REPO_ROOT,
       state,
@@ -1593,7 +1832,27 @@ if (!hasSingleInstanceLock) {
         if (state.lockedClickThrough) {
           applyIgnoreMouse(true);
         }
-        broadcastState();
+        broadcastState('user');
+      },
+      onToggleProactiveScreen: () => {
+        state.proactiveScreen = !state.proactiveScreen;
+        broadcastState('user');
+        void callBackendJson('/api/settings/perception', 'POST', {
+          proactive_screen_enabled: state.proactiveScreen
+        }).catch(() => {
+          // WS system.toggle already updated runtime memory; ignore offline persistence errors
+        });
+      },
+      onSetBanterFrequency: (freq) => {
+        if (state.banterFrequency !== freq) {
+          state.banterFrequency = freq;
+          broadcastState('user');
+          void callBackendJson('/api/settings/perception', 'POST', {
+            banter_frequency: freq
+          }).catch(() => {
+            // ignore offline persistence errors
+          });
+        }
       },
       onSetTtsMode: (mode) => {
         const nextMute = mode === 'bubble_only';
@@ -1621,8 +1880,14 @@ if (!hasSingleInstanceLock) {
       onMoveToCorner: () => {
         moveWindowToSafeCorner();
       },
+      onSleepHibernate: () => {
+        void triggerManualSleepHibernate();
+      },
       onRestoreShow: () => {
-        applyWindowAction('restore_show');
+        triggerManualWakeRestore();
+      },
+      onExitCompanionMode: () => {
+        triggerManualExitCompanion();
       },
       onReconnectBackend: () => {
         void backendManager?.ensureStarted();
@@ -1631,7 +1896,8 @@ if (!hasSingleInstanceLock) {
         app.quit();
       }
     },
-    shortcutLabel);
+    shortcutLabel,
+    restoreShortcutLabel);
 
     const startPromise = backendManager?.ensureStarted();
     if (IS_E2E_SMOKE && startPromise) {
@@ -1684,6 +1950,7 @@ app.on('will-quit', () => {
   }
   unregisterConfirmShortcuts();
   unregisterInputShortcut();
+  unregisterRestoreShortcut();
   closeSnipWindow();
   closeSettingsWindow();
   if (inputWindow && !inputWindow.isDestroyed()) {

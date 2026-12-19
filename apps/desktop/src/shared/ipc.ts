@@ -29,10 +29,15 @@ export type StateChangeOrigin = 'init' | 'user' | 'server';
 
 export type BackendStatus = 'starting' | 'managed' | 'external' | 'disconnected' | 'disabled';
 
+export type BanterFrequency = 'high' | 'normal' | 'quiet';
+
 export interface DesktopStateSnapshot {
   fps: FpsOption;
   lockedClickThrough: boolean;
   companionClickThrough: boolean;
+  companionMode: boolean;
+  proactiveScreen: boolean;
+  banterFrequency: BanterFrequency;
   bubbleOnlyMute: boolean;
   ttsMode: TtsMode;
   showBubbleWithVoice: boolean;
@@ -171,7 +176,94 @@ export interface LlmProbeResult {
   error?: string;
 }
 
-export type SettingsTabName = 'persona' | 'api' | 'audio';
+export type SettingsTabName = 'persona' | 'api' | 'audio' | 'memory';
+
+export type FactTopic = 'project' | 'preference' | 'habit' | 'general';
+
+export interface MemoryFactItem {
+  id: number;
+  content: string;
+  topic: FactTopic;
+  strength: number;
+  retention: number;
+  frozen: boolean;
+  reinforce_count: number;
+  created_ts: number;
+  last_reinforced_ts: number;
+  has_vector: boolean;
+}
+
+export interface MemoryEpisodeItem {
+  id: number;
+  summary: string;
+  importance: number;
+  strength: number;
+  retention: number;
+  frozen: boolean;
+  reinforce_count: number;
+  created_ts: number;
+  last_reinforced_ts: number;
+  has_vector: boolean;
+}
+
+export interface MemoryProfileItem {
+  key: string;
+  value: string;
+  evidence: string;
+  source_episode_id: number | null;
+  updated_ts: number;
+}
+
+export interface MemoryStatsView {
+  memory_active: boolean;
+  bge_m3_detected: boolean;
+  embedding_device: string;
+  embedding_detail: string | null;
+  buffered_turns: number;
+  batch_trigger_turns: number;
+  idle_trigger_seconds: number;
+  episodes_count: number;
+  facts_count: number;
+  profile_count: number;
+}
+
+export interface MemoryListView {
+  ok: boolean;
+  error?: string;
+  action_detail?: string;
+  stats?: MemoryStatsView;
+  facts: MemoryFactItem[];
+  episodes: MemoryEpisodeItem[];
+  profile: MemoryProfileItem[];
+}
+
+export type MemoryMutatePayload =
+  | { action: 'archive_now' }
+  | { action: 'add_fact'; content: string; topic: FactTopic }
+  | { action: 'update_fact'; id: number; content: string; topic: FactTopic }
+  | { action: 'wake_fact'; id: number }
+  | { action: 'delete_fact'; id: number }
+  | { action: 'add_episode'; summary: string; importance?: number }
+  | { action: 'update_episode'; id: number; summary: string; importance?: number }
+  | { action: 'wake_episode'; id: number }
+  | { action: 'delete_episode'; id: number }
+  | {
+      action: 'upsert_profile';
+      key: string;
+      value: string;
+      evidence?: string;
+      old_key?: string;
+    }
+  | { action: 'delete_profile'; key: string }
+  | { action: 'import_bundle'; bundle: Record<string, unknown>; merge?: boolean }
+  | { action: 'clear_all' };
+
+export interface MemoryExportResult {
+  ok: boolean;
+  error?: string;
+  bundle?: Record<string, unknown>;
+  [key: string]: unknown;
+}
 
 export type SttProviderOption = 'disabled' | 'openai_compatible' | 'bailian' | 'soniox';
 
@@ -347,6 +439,14 @@ export interface KurisuDesktopBridge {
   setLockedClickThrough: (locked: boolean) => void;
   /** Toggle temporary companion-mode click-through (cleared automatically on idle/restore) */
   setCompanionClickThrough: (active: boolean) => void;
+  /** Sync server-driven companion_game mode state */
+  setCompanionMode: (active: boolean) => void;
+  /** Toggle proactive screen watching (in-memory diff, zero disk writes) */
+  setProactiveScreen: (enabled: boolean) => void;
+  /** Request manual wake from hibernation (syncs backend /api/perception/action + local restore) */
+  wakeFromHibernate: () => void;
+  /** Request manual exit from game companion mode (syncs backend /api/perception/action + local restore) */
+  exitCompanionMode: () => void;
   /** Toggle bubble-only mute */
   setBubbleOnlyMute: (muted: boolean) => void;
   /** Switch TTS mode directly among bubble_only / fish_audio / gpt_sovits */
@@ -410,6 +510,10 @@ export interface KurisuDesktopBridge {
   getAudioSettings: () => Promise<AudioSettingsView>;
   saveAudioSettings: (payload: AudioSettingsSavePayload) => Promise<AudioSettingsView>;
   testAudioSettings: (payload: AudioTestPayload) => Promise<AudioTestResult>;
+  /** Fetch, mutate, or export long-term memories (Facts / Episodes / Profile) via local core backend */
+  getMemories: (query?: string) => Promise<MemoryListView>;
+  mutateMemory: (payload: MemoryMutatePayload) => Promise<MemoryListView>;
+  exportMemories: () => Promise<MemoryExportResult>;
   /** Report smoke-test status back to main process */
   reportSmokeStatus: (status: {
     ok: boolean;
@@ -443,6 +547,10 @@ export const IPC_CHANNELS = {
   SET_FPS: 'kurisu:set-fps',
   SET_LOCKED: 'kurisu:set-locked',
   SET_COMPANION_THROUGH: 'kurisu:set-companion-through',
+  SET_COMPANION_MODE: 'kurisu:set-companion-mode',
+  SET_PROACTIVE_SCREEN: 'kurisu:set-proactive-screen',
+  WAKE_FROM_HIBERNATE: 'kurisu:wake-from-hibernate',
+  EXIT_COMPANION_MODE: 'kurisu:exit-companion-mode',
   SET_BUBBLE_MUTE: 'kurisu:set-bubble-mute',
   SET_TTS_MODE: 'kurisu:set-tts-mode',
   SET_CONFIRM_SHORTCUTS: 'kurisu:set-confirm-shortcuts',
@@ -475,5 +583,8 @@ export const IPC_CHANNELS = {
   GET_AUDIO_SETTINGS: 'kurisu:get-audio-settings',
   SAVE_AUDIO_SETTINGS: 'kurisu:save-audio-settings',
   TEST_AUDIO_SETTINGS: 'kurisu:test-audio-settings',
+  GET_MEMORIES: 'kurisu:get-memories',
+  MUTATE_MEMORY: 'kurisu:mutate-memory',
+  EXPORT_MEMORIES: 'kurisu:export-memories',
   SMOKE_STATUS: 'kurisu:smoke-status'
 } as const;

@@ -1,12 +1,7 @@
-"""Lightweight built-in local tool stubs for Slot D (Tool Planner) verification.
-
-Full productivity tools (pomodoro/todo persistence) land in Phase 4 (WP-4.1).
-"""
+"""Local tool registry for Slot D (Tool Planner), delegating to `app.tools`."""
 
 from __future__ import annotations
 
-import datetime
-import json
 from collections.abc import Callable
 from typing import Any
 
@@ -41,42 +36,7 @@ class ToolRegistry:
 
 
 def build_default_tool_registry(config: RuntimeConfigStore) -> ToolRegistry:
-    registry = ToolRegistry()
+    """Build the default Slot D ToolRegistry backed by real Todo & Pomodoro tools."""
+    from app.tools.registry import build_productivity_tool_registry
 
-    registry.register(
-        ToolDefinition(
-            name="get_current_time",
-            description="获取当前本地日期、星期与精确时间。",
-            parameters={"type": "object", "properties": {}, "additionalProperties": False},
-        ),
-        lambda _args: json.dumps(
-            {
-                "local_time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "weekday": datetime.datetime.now().strftime("%A"),
-            },
-            ensure_ascii=False,
-        ),
-    )
-
-    registry.register(
-        ToolDefinition(
-            name="get_runtime_status",
-            description="查询当前桌面助手的运行配置状态（FPS、TTS 模式、主动看屏开关）。",
-            parameters={"type": "object", "properties": {}, "additionalProperties": False},
-        ),
-        lambda _args: json.dumps(config.snapshot()["runtime"], ensure_ascii=False),
-    )
-
-    registry.register(
-        ToolDefinition(
-            name="list_todo_placeholder",
-            description="查询待办事项清单（Phase 4 前为只读占位桩）。",
-            parameters={"type": "object", "properties": {}, "additionalProperties": False},
-        ),
-        lambda _args: json.dumps(
-            {"items": [], "note": "待办存储将在 Phase 4 (WP-4.1) 正式接入。"},
-            ensure_ascii=False,
-        ),
-    )
-
-    return registry
+    return build_productivity_tool_registry(config)

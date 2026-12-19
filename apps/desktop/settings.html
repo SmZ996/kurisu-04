@@ -39,6 +39,15 @@
               >
                 语音与听觉
               </button>
+              <button
+                id="tab-btn-memory"
+                type="button"
+                class="tab-btn"
+                data-tab="memory"
+                role="tab"
+              >
+                记忆与印象
+              </button>
             </nav>
           </div>
           <button id="close-btn" type="button" class="icon-close-btn" title="关闭 (Esc)">×</button>
@@ -686,6 +695,185 @@
                 <option value="soniox">Soniox 多语种识别（中英日混说）</option>
               </select>
             </label>
+          </section>
+        </div>
+
+        <!-- ==================== TAB 4: 记忆与印象 ==================== -->
+        <div id="pane-memory" class="settings-body hidden">
+          <!-- 顶部总览与待整理草稿条 -->
+          <section class="panel-section memory-overview-section">
+            <div class="memory-status-row">
+              <div id="mem-vector-badge" class="memory-badge">
+                <span class="badge-dot"></span>
+                <span id="mem-vector-badge-text">正在读取记忆库状态…</span>
+              </div>
+              <span id="mem-total-summary" class="mem-total-summary">
+                事实 0 条 · 情景 0 条 · 画像 0 条
+              </span>
+            </div>
+
+            <div class="mem-draft-bar">
+              <span id="mem-draft-text" class="mem-draft-text">
+                当前对话草稿：0 轮待归档（满 12 轮或静默 3 分钟自动入库）
+              </span>
+              <button id="btn-mem-archive-now" type="button" class="connect-btn">
+                立即整理入库
+              </button>
+            </div>
+
+            <!-- 搜索 + 备份 + 清空工具行 -->
+            <div class="mem-toolbar-row">
+              <input
+                id="mem-search-input"
+                type="text"
+                class="field-input flex-1"
+                placeholder="按关键词搜索事实、情景或画像…"
+                spellcheck="false"
+              />
+              <button id="btn-mem-export" type="button" class="preset-chip">导出备份 JSON</button>
+              <button id="btn-mem-import" type="button" class="preset-chip">导入备份 JSON</button>
+              <button id="btn-mem-clear-all" type="button" class="preset-chip danger">清空全部</button>
+              <input
+                id="file-import-memory"
+                type="file"
+                accept=".json,application/json"
+                class="hidden"
+              />
+            </div>
+
+            <!-- 二级分类筛选条 -->
+            <div class="mem-filter-pills" role="tablist">
+              <button type="button" class="mem-filter-btn active" data-filter="all">全部</button>
+              <button type="button" class="mem-filter-btn" data-filter="facts">客观事实 (Facts)</button>
+              <button type="button" class="mem-filter-btn" data-filter="episodes">情景经历 (Episodes)</button>
+              <button type="button" class="mem-filter-btn" data-filter="profile">核心画像 (Profile)</button>
+            </div>
+          </section>
+
+          <!-- 1. 核心用户画像 (Profile) -->
+          <section id="mem-sec-profile" class="panel-section">
+            <div class="section-head">
+              <span class="section-title">核心用户画像（Profile · 她对你的稳定印象）</span>
+              <button id="btn-mem-add-profile" type="button" class="mini-action-btn">
+                + 新增画像
+              </button>
+            </div>
+
+            <div id="mem-add-profile-form" class="mem-inline-form hidden">
+              <div class="mem-form-row">
+                <input
+                  id="mem-new-profile-key"
+                  type="text"
+                  class="field-input-sm w-170"
+                  placeholder="标签名，如：饮料偏好"
+                  spellcheck="false"
+                />
+                <input
+                  id="mem-new-profile-val"
+                  type="text"
+                  class="field-input-sm flex-1"
+                  placeholder="印象内容，如：偏爱 Dr Pepper"
+                  spellcheck="false"
+                />
+              </div>
+              <div class="mem-form-row">
+                <input
+                  id="mem-new-profile-ev"
+                  type="text"
+                  class="field-input-sm flex-1"
+                  placeholder="依据（留空默认“用户手动设定”）"
+                  spellcheck="false"
+                />
+                <button id="btn-mem-save-new-profile" type="button" class="mini-action-btn">
+                  保存画像
+                </button>
+                <button id="btn-mem-cancel-new-profile" type="button" class="ghost-btn-sm">
+                  取消
+                </button>
+              </div>
+            </div>
+
+            <div id="mem-profile-list" class="mem-card-list"></div>
+          </section>
+
+          <!-- 2. 客观事实记忆 (Facts) -->
+          <section id="mem-sec-facts" class="panel-section">
+            <div class="section-head">
+              <span class="section-title">客观事实记忆（Facts · 重点纠偏与长期留存）</span>
+              <button id="btn-mem-add-fact" type="button" class="mini-action-btn">
+                + 手动新增事实
+              </button>
+            </div>
+
+            <div id="mem-add-fact-form" class="mem-inline-form hidden">
+              <textarea
+                id="mem-new-fact-content"
+                class="field-textarea"
+                rows="2"
+                placeholder="输入希望红莉栖牢记的客观事实…"
+                spellcheck="false"
+              ></textarea>
+              <div class="mem-form-row">
+                <select id="mem-new-fact-topic" class="field-select mem-topic-select">
+                  <option value="project">项目进展 (project)</option>
+                  <option value="preference">个人偏好 (preference)</option>
+                  <option value="habit">日常习惯 (habit)</option>
+                  <option value="general" selected>常规事实 (general)</option>
+                </select>
+                <span class="flex-1"></span>
+                <button id="btn-mem-save-new-fact" type="button" class="mini-action-btn">
+                  保存并建索引
+                </button>
+                <button id="btn-mem-cancel-new-fact" type="button" class="ghost-btn-sm">
+                  取消
+                </button>
+              </div>
+            </div>
+
+            <div id="mem-facts-list" class="mem-card-list"></div>
+          </section>
+
+          <!-- 3. 近期情景经历 (Episodes) -->
+          <section id="mem-sec-episodes" class="panel-section">
+            <div class="section-head">
+              <span class="section-title">近期情景经历（Episodes · 对话事件摘要）</span>
+              <button id="btn-mem-add-episode" type="button" class="mini-action-btn">
+                + 手动新增经历
+              </button>
+            </div>
+
+            <div id="mem-add-episode-form" class="mem-inline-form hidden">
+              <textarea
+                id="mem-new-episode-summary"
+                class="field-textarea"
+                rows="2"
+                placeholder="输入一段共同经历或讨论摘要…"
+                spellcheck="false"
+              ></textarea>
+              <div class="mem-form-row">
+                <label class="mem-importance-wrap">
+                  <span>重要度</span>
+                  <input
+                    id="mem-new-episode-imp"
+                    type="range"
+                    min="0.1"
+                    max="1.0"
+                    step="0.1"
+                    value="0.6"
+                  />
+                  <span id="mem-new-episode-imp-val" class="mem-imp-val">0.6</span>
+                </label>
+                <span class="flex-1"></span>
+                <button id="btn-mem-save-new-episode" type="button" class="mini-action-btn">
+                  保存并建索引
+                </button>
+                <button id="btn-mem-cancel-new-episode" type="button" class="ghost-btn-sm">
+                  取消
+                </button>
+              </div>
+            </div>
+
+            <div id="mem-episodes-list" class="mem-card-list"></div>
           </section>
         </div>
 

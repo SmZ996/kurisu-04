@@ -854,3 +854,57 @@ async def probe_audio_tts(
         }
 
     return {"ok": False, "error": f"未知测试引擎：{engine}"}
+
+
+BANTER_FREQUENCY_OPTIONS = ("high", "normal", "quiet")
+
+
+def get_perception_settings_view(config: RuntimeConfigStore) -> dict[str, Any]:
+    """Return current proactive screen toggle & banter frequency tier."""
+    p_cfg = config.get_perception_config()
+    freq = str(p_cfg.get("banter_frequency", "normal") or "normal").strip().lower()
+    if freq not in BANTER_FREQUENCY_OPTIONS:
+        freq = "normal"
+    return {
+        "ok": True,
+        "proactive_screen_enabled": bool(p_cfg.get("proactive_screen_enabled", False)),
+        "banter_frequency": freq,
+        "max_unanswered_proactive_wakes": int(p_cfg.get("max_unanswered_proactive_wakes", 0)),
+    }
+
+
+def save_perception_settings(config: RuntimeConfigStore, body: dict[str, Any]) -> dict[str, Any]:
+    """Persist proactive screen toggle & banter frequency to `config/settings.toml` without touching secrets."""
+    current = config.raw()
+    perc_cur = current.setdefault("perception", {})
+
+    if "proactive_screen_enabled" in body:
+        val = body["proactive_screen_enabled"]
+        if not isinstance(val, bool):
+            raise ValueError("`proactive_screen_enabled` must be a boolean")
+        perc_cur["proactive_screen_enabled"] = val
+
+    if "banter_frequency" in body:
+        freq = str(body.get("banter_frequency") or "").strip().lower()
+        if freq not in BANTER_FREQUENCY_OPTIONS:
+            raise ValueError(
+                f"Unsupported `banter_frequency`: {freq!r}; expected one of {BANTER_FREQUENCY_OPTIONS}"
+            )
+        perc_cur["banter_frequency"] = freq
+
+    # Always disable legacy unanswered auto-silence lock when saving player perception preferences
+    perc_cur["max_unanswered_proactive_wakes"] = int(
+        body.get("max_unanswered_proactive_wakes", 0)
+    )
+
+    header = (
+        "# Kurisu 04 · 本地私有运行配置 (受 .gitignore 保护，不会提交至 Git)\n"
+        "# 可随时通过系统托盘「Kurisu 04 · 助手设置中心」界面可视化修改并立即热生效。"
+    )
+    toml_text = dump_toml_document(current, header_comment=header)
+    config.user_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = config.user_path.with_suffix(".toml.tmp")
+    tmp_path.write_text(toml_text, encoding="utf-8")
+    os.replace(tmp_path, config.user_path)
+    config.reload()
+    return get_perception_settings_view(config)

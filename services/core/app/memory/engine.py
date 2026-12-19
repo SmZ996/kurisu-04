@@ -56,6 +56,11 @@ class FourLayerMemoryEngine(MemoryContextProvider):
 
         self._custom_embedder = embedder is not None
         self.require_local_bge_m3 = bool(mem_cfg.get("require_local_bge_m3", True))
+        raw_device = str(emb_cfg.get("device", "auto") or "auto").strip()
+        self._default_embedding_device = (
+            raw_device if raw_device in ("auto", "cuda", "cpu_onnx") else "auto"
+        )
+        self.game_mode_device = str(emb_cfg.get("game_mode_device", "cpu_onnx") or "cpu_onnx").strip()
         self.embedder: EmbeddingAdapter = embedder or build_embedding_adapter(config)
         self.store = MemoryStore(
             resolved_db,
@@ -75,8 +80,11 @@ class FourLayerMemoryEngine(MemoryContextProvider):
         )
         self.top_k_episodes = int(mem_cfg.get("top_k_episodes", 4))
         self.top_k_facts = int(mem_cfg.get("top_k_facts", 6))
+        self.batch_trigger_turns = max(4, int(mem_cfg.get("batch_trigger_turns", 12)))
 
+        self._started = False
         self._bg_task: asyncio.Task[None] | None = None
+        self._batch_task: asyncio.Task[None] | None = None
         self._stop_event: asyncio.Event | None = None
 
     @property
@@ -96,6 +104,7 @@ class FourLayerMemoryEngine(MemoryContextProvider):
         raw = self.config.raw()
         mem_cfg = raw.get("memory", {}) or {}
         self.require_local_bge_m3 = bool(mem_cfg.get("require_local_bge_m3", True))
+        self.batch_trigger_turns = max(4, int(mem_cfg.get("batch_trigger_turns", 12)))
         if not self._custom_embedder:
             self.embedder = build_embedding_adapter(self.config)
             self.archivist.embedder = self.embedder
@@ -110,6 +119,7 @@ class FourLayerMemoryEngine(MemoryContextProvider):
             )
             return
         self.store.ensure_open()
+        self._started = True
         if self.embedder.available:
             asyncio.create_task(self.embedder.warmup(), name="kurisu-embedder-warmup")
         if self._bg_task is not None and not self._bg_task.done():
@@ -132,6 +142,26 @@ class FourLayerMemoryEngine(MemoryContextProvider):
 
         self._bg_task = asyncio.create_task(_loop(), name="kurisu-memory-archivist")
 
+    async def flush_pending(self, *, timeout_sec: float = 4.0) -> dict[str, Any]:
+        """Force-flush pending short-term buffer turns with hard timeout protection."""
+        if not self.memory_active:
+            return {"archived": False, "reason": "memory_disabled"}
+        if len(self.buffer) == 0:
+            return {"archived": False, "reason": "empty"}
+        if not self.config.has_any_api_key():
+            return {"archived": False, "reason": "missing_api_key"}
+        try:
+            return await asyncio.wait_for(
+                self.archivist.run_archivist_once(force=True),
+                timeout=max(0.1, float(timeout_sec)),
+            )
+        except asyncio.TimeoutError:
+            logger.warning("Pending memory flush timed out after %.1fs", timeout_sec)
+            return {"archived": False, "reason": "timeout"}
+        except Exception as exc:
+            logger.warning("Pending memory flush failed cleanly: %s", exc)
+            return {"archived": False, "reason": "error", "error": str(exc)}
+
     async def stop(self) -> None:
         if self._stop_event is not None:
             self._stop_event.set()
@@ -141,6 +171,15 @@ class FourLayerMemoryEngine(MemoryContextProvider):
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 self._bg_task.cancel()
             self._bg_task = None
+        if self._batch_task is not None and not self._batch_task.done():
+            try:
+                await asyncio.wait_for(self._batch_task, timeout=2.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                self._batch_task.cancel()
+        self._batch_task = None
+        if self._started and len(self.buffer) > 0:
+            await self.flush_pending(timeout_sec=4.0)
+        self._started = False
         self.store.close()
 
     async def recall_for_query(
@@ -195,6 +234,16 @@ class FourLayerMemoryEngine(MemoryContextProvider):
         if channel == "proactive_screen":
             return
         self.buffer.append(user_text, assistant_text, channel=channel)
+        # Quantitative batch trigger prevents starvation during continuous high-frequency chat.
+        if (
+            len(self.buffer) >= self.batch_trigger_turns
+            and not self.archivist._run_lock.locked()
+            and (self._batch_task is None or self._batch_task.done())
+        ):
+            self._batch_task = asyncio.create_task(
+                self.run_archivist_once(),
+                name="kurisu-memory-batch-archive",
+            )
 
     async def run_archivist_once(
         self,
@@ -210,6 +259,10 @@ class FourLayerMemoryEngine(MemoryContextProvider):
         """Switch local bge-m3 device mode (e.g. `cpu_onnx` during fullscreen game mode)."""
         self.embedder.set_device(device)
 
+    def restore_embedding_device(self) -> None:
+        """Restore local bge-m3 to the configured default device after leaving game mode."""
+        self.embedder.set_device(self._default_embedding_device)
+
     def stats(self) -> dict[str, Any]:
         detail = getattr(self.embedder, "resolved_model", None) or (
             str(getattr(self.embedder, "resolved_path", "") or "") or None
@@ -224,4 +277,204 @@ class FourLayerMemoryEngine(MemoryContextProvider):
             "embedding_device": self.embedder.device,
             "embedding_detail": detail,
             "buffered_turns": len(self.buffer),
+            "batch_trigger_turns": self.batch_trigger_turns,
+            "idle_trigger_seconds": int(self.archivist.idle_trigger_seconds()),
         }
+
+    def management_stats(self) -> dict[str, Any]:
+        """Exact stats shape locked by the `GET /api/memories` REST contract."""
+        raw_stats = self.stats()
+        return {
+            "memory_active": bool(raw_stats["memory_active"]),
+            "bge_m3_detected": bool(raw_stats["bge_m3_detected"]),
+            "embedding_device": raw_stats["embedding_device"],
+            "embedding_detail": raw_stats["embedding_detail"],
+            "buffered_turns": int(raw_stats["buffered_turns"]),
+            "batch_trigger_turns": int(raw_stats["batch_trigger_turns"]),
+            "idle_trigger_seconds": int(raw_stats["idle_trigger_seconds"]),
+            "episodes_count": int(raw_stats["episodes"]),
+            "facts_count": int(raw_stats["facts"]),
+            "profile_count": int(raw_stats["profile"]),
+        }
+
+    # ------------------------------------------------------------------
+    # Full management CRUD, re-embedding, wake & import/export (WP-4.3)
+    # ------------------------------------------------------------------
+
+    async def _safe_embed_optional(self, text: str):
+        if not self.embedder.available or not text.strip():
+            return None
+        try:
+            return await self.embedder.embed(text)
+        except Exception as exc:
+            logger.warning("Re-embedding failed (%s); storing text-only FTS5", exc)
+            return None
+
+    def list_all_memories(
+        self,
+        query: str = "",
+        *,
+        now_ts: float | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        return self.store.list_all_memories(query=query, now_ts=now_ts)
+
+    async def add_fact_manual(self, content: str, topic: str = "general") -> tuple[int, bool]:
+        clean = (content or "").strip()
+        if not clean:
+            raise ValueError("事实内容不能为空")
+        vec = await self._safe_embed_optional(clean)
+        return self.store.add_fact_exact(
+            clean,
+            topic=topic,
+            vector=vec,
+            namespace=self.embedder.namespace,
+        )
+
+    async def update_fact(self, fact_id: int, content: str, topic: str = "general") -> bool:
+        clean = (content or "").strip()
+        if not clean:
+            raise ValueError("事实内容不能为空")
+        vec = await self._safe_embed_optional(clean)
+        return self.store.update_fact(
+            int(fact_id),
+            clean,
+            topic=topic,
+            vector=vec,
+            namespace=self.embedder.namespace,
+        )
+
+    def wake_fact(self, fact_id: int) -> bool:
+        return self.store.wake_fact(int(fact_id))
+
+    def delete_fact(self, fact_id: int) -> bool:
+        return self.store.delete_fact(int(fact_id))
+
+    async def add_episode_manual(self, summary: str, importance: float = 0.6) -> int:
+        clean = (summary or "").strip()
+        if not clean:
+            raise ValueError("情景摘要不能为空")
+        vec = await self._safe_embed_optional(clean)
+        return self.store.add_episode(
+            clean,
+            importance=importance,
+            vector=vec,
+            namespace=self.embedder.namespace,
+        )
+
+    async def update_episode(
+        self,
+        episode_id: int,
+        summary: str,
+        importance: float = 0.6,
+    ) -> bool:
+        clean = (summary or "").strip()
+        if not clean:
+            raise ValueError("情景摘要不能为空")
+        vec = await self._safe_embed_optional(clean)
+        return self.store.update_episode(
+            int(episode_id),
+            clean,
+            importance=importance,
+            vector=vec,
+            namespace=self.embedder.namespace,
+        )
+
+    def wake_episode(self, episode_id: int) -> bool:
+        return self.store.wake_episode(int(episode_id))
+
+    def delete_episode(self, episode_id: int) -> bool:
+        return self.store.delete_episode(int(episode_id))
+
+    def upsert_profile_manual(
+        self,
+        key: str,
+        value: str,
+        *,
+        evidence: str = "",
+        old_key: str | None = None,
+    ) -> None:
+        self.store.upsert_profile_manual(
+            key,
+            value,
+            evidence=evidence,
+            old_key=old_key,
+        )
+
+    def delete_profile(self, key: str) -> bool:
+        return self.store.delete_profile(key)
+
+    def export_bundle(self) -> dict[str, Any]:
+        return self.store.export_bundle()
+
+    async def import_bundle(
+        self,
+        bundle: dict[str, Any],
+        *,
+        merge: bool = True,
+    ) -> dict[str, int]:
+        if not isinstance(bundle, dict):
+            raise ValueError("导入数据格式错误：bundle 必须是 JSON 对象")
+        raw_facts = bundle.get("facts") or []
+        raw_episodes = bundle.get("episodes") or []
+        raw_profile = bundle.get("profile") or []
+        if not (isinstance(raw_facts, list) and isinstance(raw_episodes, list) and isinstance(raw_profile, list)):
+            raise ValueError("导入数据格式错误：facts、episodes、profile 必须为数组")
+
+        if not merge:
+            self.clear_all()
+
+        facts_imported = 0
+        for item in raw_facts:
+            if not isinstance(item, dict):
+                continue
+            content = str(item.get("content", "") or "").strip()
+            if not content:
+                continue
+            topic = str(item.get("topic", "general") or "general").strip() or "general"
+            vec = await self._safe_embed_optional(content)
+            self.store.add_fact_exact(
+                content,
+                topic=topic,
+                vector=vec,
+                namespace=self.embedder.namespace,
+            )
+            facts_imported += 1
+
+        episodes_imported = 0
+        for item in raw_episodes:
+            if not isinstance(item, dict):
+                continue
+            summary = str(item.get("summary", "") or "").strip()
+            if not summary:
+                continue
+            importance = float(item.get("importance", 0.6) or 0.6)
+            vec = await self._safe_embed_optional(summary)
+            self.store.add_episode(
+                summary,
+                importance=importance,
+                vector=vec,
+                namespace=self.embedder.namespace,
+            )
+            episodes_imported += 1
+
+        profile_imported = 0
+        for item in raw_profile:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("key", "") or "").strip()
+            value = str(item.get("value", "") or "").strip()
+            if not key or not value:
+                continue
+            evidence = str(item.get("evidence", "") or "").strip() or "用户手动导入"
+            self.store.upsert_profile_manual(key, value, evidence=evidence)
+            profile_imported += 1
+
+        return {
+            "facts": facts_imported,
+            "episodes": episodes_imported,
+            "profile": profile_imported,
+        }
+
+    def clear_all(self) -> None:
+        self.store.clear_all()
+        self.buffer.pop_all()

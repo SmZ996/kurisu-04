@@ -1,4 +1,5 @@
 import './settings.css';
+import { MemoryTabController } from './memoryTab';
 import type {
   AudioSettingsSavePayload,
   AudioSettingsView,
@@ -34,9 +35,11 @@ const desktop = window.kurisuDesktop;
 const tabBtnPersona = document.getElementById('tab-btn-persona') as HTMLButtonElement;
 const tabBtnApi = document.getElementById('tab-btn-api') as HTMLButtonElement;
 const tabBtnAudio = document.getElementById('tab-btn-audio') as HTMLButtonElement;
+const tabBtnMemory = document.getElementById('tab-btn-memory') as HTMLButtonElement;
 const panePersona = document.getElementById('pane-persona') as HTMLDivElement;
 const paneApi = document.getElementById('pane-api') as HTMLDivElement;
 const paneAudio = document.getElementById('pane-audio') as HTMLDivElement;
+const paneMemory = document.getElementById('pane-memory') as HTMLDivElement;
 const closeBtn = document.getElementById('close-btn') as HTMLButtonElement;
 const cancelBtn = document.getElementById('cancel-btn') as HTMLButtonElement;
 const saveBtn = document.getElementById('save-btn') as HTMLButtonElement;
@@ -44,7 +47,9 @@ const feedbackMsg = document.getElementById('feedback-msg') as HTMLSpanElement;
 
 const urlTabParam = new URLSearchParams(window.location.search).get('tab');
 let activeTab: SettingsTabName =
-  urlTabParam === 'api' || urlTabParam === 'audio' ? urlTabParam : 'persona';
+  urlTabParam === 'api' || urlTabParam === 'audio' || urlTabParam === 'memory'
+    ? urlTabParam
+    : 'persona';
 
 // ==================== Persona Tab Elements ====================
 const personaPresetSelect = document.getElementById('persona-preset-select') as HTMLSelectElement;
@@ -142,6 +147,11 @@ const sttReservedNotice = document.getElementById('stt-reserved-notice') as HTML
 
 let pendingClearFishKey = false;
 
+const memoryTab = new MemoryTabController({
+  desktop,
+  setFeedback
+});
+
 function setFeedback(msg: string, tone: 'neutral' | 'ok' | 'err' = 'neutral'): void {
   feedbackMsg.textContent = msg;
   feedbackMsg.className = `feedback-msg${tone === 'ok' ? ' ok' : tone === 'err' ? ' err' : ''}`;
@@ -152,28 +162,36 @@ function switchTab(nextTab: SettingsTabName): void {
   const isPersona = nextTab === 'persona';
   const isApi = nextTab === 'api';
   const isAudio = nextTab === 'audio';
+  const isMemory = nextTab === 'memory';
   tabBtnPersona.classList.toggle('active', isPersona);
   tabBtnApi.classList.toggle('active', isApi);
   tabBtnAudio.classList.toggle('active', isAudio);
+  tabBtnMemory.classList.toggle('active', isMemory);
   panePersona.classList.toggle('hidden', !isPersona);
   paneApi.classList.toggle('hidden', !isApi);
   paneAudio.classList.toggle('hidden', !isAudio);
+  paneMemory.classList.toggle('hidden', !isMemory);
   saveBtn.textContent = isPersona
     ? '保存人设并立即生效'
     : isApi
       ? '保存 API 配置并立即生效'
-      : '保存语音与听觉设置并生效';
+      : isAudio
+        ? '保存语音与听觉设置并生效'
+        : '刷新记忆列表';
   setFeedback('');
   if (isAudio && desktop) {
     void desktop.getAudioSettings().then((view) => {
       if (view && view.ok) renderAudioView(view);
     });
+  } else if (isMemory && desktop) {
+    void memoryTab.refresh(true);
   }
 }
 
 tabBtnPersona.addEventListener('click', () => switchTab('persona'));
 tabBtnApi.addEventListener('click', () => switchTab('api'));
 tabBtnAudio.addEventListener('click', () => switchTab('audio'));
+tabBtnMemory.addEventListener('click', () => switchTab('memory'));
 
 // ==================== Persona Logic ====================
 
@@ -947,6 +965,9 @@ saveBtn.addEventListener('click', async () => {
       } else {
         setFeedback(view.error || '保存语音与听觉设置失败', 'err');
       }
+    } else if (activeTab === 'memory') {
+      setFeedback('正在刷新记忆列表…');
+      await memoryTab.refresh(false);
     } else {
       const model = getEffectivePrimaryModel();
       if (!primaryUrl.value.trim() || !model) {
@@ -990,14 +1011,16 @@ async function init(): Promise<void> {
     switchTab(tab);
   });
 
-  const [personaView, llmView, audioView] = await Promise.all([
+  const [personaView, llmView, audioView, memoryView] = await Promise.all([
     desktop.getPersonaSettings(),
     desktop.getLlmSettings(),
-    desktop.getAudioSettings()
+    desktop.getAudioSettings(),
+    desktop.getMemories()
   ]);
   renderPersonaView(personaView);
   renderLlmView(llmView);
   renderAudioView(audioView);
+  memoryTab.renderView(memoryView);
 
   if (llmView.ok && llmView.primary.base_url && llmView.primary.has_api_key) {
     await fetchModelsForSource('primary', true);
