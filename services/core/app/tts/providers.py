@@ -66,6 +66,8 @@ class FishAudioProvider(TTSProvider):
     ) -> None:
         self.config = config
         self._injected_client = http_client
+        self._pooled_client: httpx.AsyncClient | None = None
+        self._pooled_key: tuple[str, bool, float] | None = None
 
     async def synthesize(
         self,
@@ -98,6 +100,7 @@ class FishAudioProvider(TTSProvider):
         audio_format = str(fish_cfg.get("format") or "mp3").strip().lower()
         latency = str(fish_cfg.get("latency") or "balanced").strip()
         proxy_url = str(fish_cfg.get("proxy_url") or "").strip()
+        req_timeout = max(10.0, float(tts_cfg.get("first_chunk_timeout_sec", 12.0)) + 2.0)
 
         payload: dict[str, Any] = {
             "text": spoken_text,
@@ -119,6 +122,7 @@ class FishAudioProvider(TTSProvider):
             headers=headers,
             json_body=payload,
             proxy_url=proxy_url,
+            timeout_sec=req_timeout,
         )
         if resp.status_code == 402:
             raise TTSProviderError(
@@ -149,6 +153,34 @@ class FishAudioProvider(TTSProvider):
             mouth_envelope=mouth_env,
         )
 
+    async def _get_or_create_client(
+        self,
+        url: str,
+        *,
+        proxy_url: str,
+        timeout_sec: float,
+    ) -> httpx.AsyncClient:
+        loopback = is_loopback_url(url)
+        eff_proxy = "" if loopback else proxy_url
+        key = (eff_proxy, loopback, round(timeout_sec, 1))
+        if self._pooled_client is not None and not self._pooled_client.is_closed and self._pooled_key == key:
+            return self._pooled_client
+        if self._pooled_client is not None and not self._pooled_client.is_closed:
+            try:
+                await self._pooled_client.aclose()
+            except Exception:
+                pass
+        timeout_cfg = httpx.Timeout(timeout_sec, connect=min(8.0, timeout_sec))
+        if loopback:
+            client = httpx.AsyncClient(timeout=timeout_cfg, trust_env=False)
+        elif eff_proxy:
+            client = httpx.AsyncClient(timeout=timeout_cfg, proxy=eff_proxy, trust_env=False)
+        else:
+            client = httpx.AsyncClient(timeout=timeout_cfg, trust_env=True)
+        self._pooled_client = client
+        self._pooled_key = key
+        return client
+
     async def _post_json(
         self,
         url: str,
@@ -156,18 +188,16 @@ class FishAudioProvider(TTSProvider):
         headers: dict[str, str],
         json_body: dict[str, Any],
         proxy_url: str = "",
+        timeout_sec: float = 14.0,
     ) -> httpx.Response:
         if self._injected_client is not None:
             return await self._injected_client.post(url, headers=headers, json=json_body)
-        # Always bypass proxy for local/loopback targets; honor explicit proxy_url when configured.
-        if is_loopback_url(url):
-            async with httpx.AsyncClient(trust_env=False) as client:
-                return await client.post(url, headers=headers, json=json_body)
-        if proxy_url:
-            async with httpx.AsyncClient(proxy=proxy_url, trust_env=False) as client:
-                return await client.post(url, headers=headers, json=json_body)
-        async with httpx.AsyncClient(trust_env=True) as client:
-            return await client.post(url, headers=headers, json=json_body)
+        client = await self._get_or_create_client(
+            url,
+            proxy_url=proxy_url,
+            timeout_sec=timeout_sec,
+        )
+        return await client.post(url, headers=headers, json=json_body)
 
 
 class GPTSoVITSProvider(TTSProvider):
@@ -183,6 +213,8 @@ class GPTSoVITSProvider(TTSProvider):
     ) -> None:
         self.config = config
         self._injected_client = http_client
+        self._pooled_client: httpx.AsyncClient | None = None
+        self._pooled_key: tuple[str, bool, float] | None = None
         self._lock = asyncio.Lock()
         self._loaded_weights: dict[str, str] = {}
 

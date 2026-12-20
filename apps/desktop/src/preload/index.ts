@@ -25,7 +25,12 @@ import {
   type RendererHoverReport,
   type SettingsTabName,
   type SnipCropRect,
-  type SnipInitPayload
+  type SnipInitPayload,
+  type SttPttCommand,
+  type SttQuickMode,
+  type SttSettingsData,
+  type SttSettingsView,
+  type SttTestResult
 } from '../shared/ipc';
 import type { PendingAttachment } from '../shared/attachments';
 import type { ConfirmChoice, FpsOption, TtsMode, WindowAction } from '../shared/protocol';
@@ -281,6 +286,31 @@ const bridge: KurisuDesktopBridge = {
 
   testAudioSettings: (payload: AudioTestPayload) =>
     ipcRenderer.invoke(IPC_CHANNELS.TEST_AUDIO_SETTINGS, payload) as Promise<AudioTestResult>,
+
+  getSttSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_STT_SETTINGS) as Promise<SttSettingsView>,
+
+  saveSttSettings: (payload: Partial<SttSettingsData>) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SAVE_STT_SETTINGS, payload) as Promise<SttSettingsView>,
+
+  testSttSettings: (payload?: Partial<SttSettingsData>) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TEST_STT_SETTINGS, payload) as Promise<SttTestResult>,
+
+  sendSttPttCommand: (command: SttPttCommand) => {
+    ipcRenderer.send(IPC_CHANNELS.STT_PTT_COMMAND, command);
+  },
+
+  onSttPttCommand: (cb: (command: SttPttCommand) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, command: SttPttCommand) => {
+      cb(command);
+    };
+    ipcRenderer.on(IPC_CHANNELS.STT_PTT_COMMAND, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.STT_PTT_COMMAND, listener);
+  },
+
+  setSttQuickMode: (mode: SttQuickMode) => {
+    ipcRenderer.send(IPC_CHANNELS.SET_STT_QUICK_MODE, mode);
+  },
 
   getMemories: (query?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.GET_MEMORIES, query) as Promise<MemoryListView>,

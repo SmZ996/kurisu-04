@@ -23,7 +23,7 @@ from app.perception import PerceptionService
 from app.prompts.kurisu import get_pomodoro_complete_ja, get_pomodoro_complete_reply
 from app.prompts.persona_store import DEFAULT_PERSONA_STORE, PersonaStore
 from app.router import MultiModelRouter
-from app.stt import DisabledSTTProvider, STTProvider
+from app.stt import DisabledSTTProvider, STTManager, STTProvider
 from app.tools import PomodoroManager, TodoStore, build_productivity_tool_registry
 from app.tts import TTSService
 from app.settings_manager import (
@@ -31,11 +31,14 @@ from app.settings_manager import (
     get_audio_settings_view,
     get_llm_settings_view,
     get_perception_settings_view,
+    get_stt_settings_view,
     probe_audio_tts,
     probe_llm_endpoint,
+    probe_stt_endpoint,
     save_audio_settings,
     save_llm_settings,
     save_perception_settings,
+    save_stt_settings,
 )
 from app.protocol import (
     AssistantPerformMessage,
@@ -70,43 +73,66 @@ class GatewayState:
     memory: FourLayerMemoryEngine | None = None
     tts: TTSService | None = None
     stt: STTProvider = field(default_factory=DisabledSTTProvider)
+    stt_manager: STTManager | None = None
     perception: PerceptionService | None = None
     todos: TodoStore | None = None
     pomodoro: PomodoroManager | None = None
     connections: set[WebSocket] = field(default_factory=set)
     assistant_status: str = "idle"
+    _last_mode_for_stt: str = "idle"
     invalid_inbound_count: int = 0
     recent_events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=100))
     confirm_replies: dict[str, dict[str, Any]] = field(default_factory=dict)
     confirm_waiters: dict[str, asyncio.Event] = field(default_factory=dict)
     _send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
+    async def _notify_stt_mode_if_needed(self, status: str) -> None:
+        if self.stt_manager is None:
+            return
+        mapped = status if status in ("companion_game", "hibernated") else "idle"
+        if mapped != self._last_mode_for_stt:
+            self._last_mode_for_stt = mapped
+            await self.stt_manager.on_assistant_mode_changed(mapped)
+
     async def send_to_client(self, ws: WebSocket, message: OutboundMessage) -> None:
         raw = serialize_outbound(message, validate=True)
         if isinstance(message, AssistantStateMessage):
             self.assistant_status = message.payload.status
-        await ws.send_text(raw)
+            await self._notify_stt_mode_if_needed(message.payload.status)
+        elif isinstance(message, AssistantPerformMessage) and self.stt_manager is not None:
+            if message.payload.text_chunk.strip():
+                self.stt_manager.echo_guard.record_assistant_line(
+                    message.payload.text_chunk,
+                    utterance_id=message.payload.utterance_id,
+                )
+        async with self._send_lock:
+            await ws.send_text(raw)
 
     async def broadcast(self, message: OutboundMessage) -> int:
         raw = serialize_outbound(message, validate=True)
         if isinstance(message, AssistantStateMessage):
             self.assistant_status = message.payload.status
+            await self._notify_stt_mode_if_needed(message.payload.status)
+        elif isinstance(message, AssistantPerformMessage) and self.stt_manager is not None:
+            if message.payload.text_chunk.strip():
+                self.stt_manager.echo_guard.record_assistant_line(
+                    message.payload.text_chunk,
+                    utterance_id=message.payload.utterance_id,
+                )
 
         stale: list[WebSocket] = []
         sent = 0
         async with self._send_lock:
             targets = list(self.connections)
-        for ws in targets:
-            try:
-                await ws.send_text(raw)
-                sent += 1
-            except Exception as exc:  # pragma: no cover - defensive cleanup
-                logger.warning("Failed to send WS frame to client: %s", exc)
-                stale.append(ws)
-        if stale:
-            async with self._send_lock:
-                for ws in stale:
-                    self.connections.discard(ws)
+            for ws in targets:
+                try:
+                    await ws.send_text(raw)
+                    sent += 1
+                except Exception as exc:  # pragma: no cover - defensive cleanup
+                    logger.warning("Failed to send WS frame to client: %s", exc)
+                    stale.append(ws)
+            for ws in stale:
+                self.connections.discard(ws)
         return sent
 
     def record_confirm_reply(self, msg: UserConfirmReplyMessage) -> None:
@@ -138,6 +164,7 @@ def create_app(
     persona_store: PersonaStore | None = None,
     tts_service: TTSService | None = None,
     stt_provider: STTProvider | None = None,
+    stt_manager: STTManager | None = None,
     perception_service: PerceptionService | None = None,
     todo_store: TodoStore | None = None,
     pomodoro_manager: PomodoroManager | None = None,
@@ -150,7 +177,12 @@ def create_app(
         if tts_service is not None
         else (router.tts_service if router is not None else TTSService(store))
     )
-    active_stt: STTProvider = stt_provider if stt_provider is not None else DisabledSTTProvider()
+    active_stt_manager = (
+        stt_manager
+        if stt_manager is not None
+        else STTManager(store, provider_override=stt_provider)
+    )
+    active_stt: STTProvider = active_stt_manager.provider
     active_todos = todo_store if todo_store is not None else TodoStore()
     active_pomodoro = pomodoro_manager if pomodoro_manager is not None else PomodoroManager()
     active_memory: FourLayerMemoryEngine | None = memory_engine
@@ -201,11 +233,80 @@ def create_app(
         memory=active_memory,
         tts=active_tts,
         stt=active_stt,
+        stt_manager=active_stt_manager,
         perception=active_perception,
         todos=active_todos,
         pomodoro=active_pomodoro,
     )
     active_perception.set_broadcast(state.broadcast)
+    active_router.on_voice_line_emitted = lambda zh_text, ja_spoken, utt_id: (
+        active_stt_manager.echo_guard.record_assistant_line(
+            zh_text,
+            spoken_text=ja_spoken,
+            utterance_id=utt_id,
+        )
+    )
+
+    async def _commit_truncated_memory(user_text: str, spoken_text: str, channel: str) -> None:
+        if state.memory is not None and spoken_text.strip():
+            await state.memory.record_turn(user_text, spoken_text, channel=channel)
+
+    active_stt_manager.turn_taking.set_callbacks(
+        broadcast_interrupt=active_stt_manager.broadcast_json,
+        commit_memory=_commit_truncated_memory,
+    )
+
+    async def _stream_guarded_chat(
+        msg: UserChatMessage,
+        epoch: int,
+        *,
+        target_ws: WebSocket | None = None,
+    ) -> None:
+        tt = active_stt_manager.turn_taking
+
+        def _on_chunk(
+            utt_id: str,
+            text_chunk: str,
+            spoken_text: str | None,
+            chunk_id: str,
+            channel: str,
+        ) -> None:
+            tt.record_emitted_chunk(epoch, utt_id, text_chunk, chunk_id=chunk_id, channel=channel)
+            active_stt_manager.echo_guard.record_assistant_line(
+                text_chunk,
+                spoken_text=spoken_text,
+                utterance_id=utt_id,
+            )
+
+        try:
+            async for reply_msg in state.router.stream_chat_events(
+                msg,
+                epoch_checker=lambda: tt.is_epoch_current(epoch),
+                on_chunk_emitted=_on_chunk,
+            ):
+                if not tt.is_epoch_current(epoch):
+                    return
+                if target_ws is not None:
+                    await state.send_to_client(target_ws, reply_msg)
+                else:
+                    await state.broadcast(reply_msg)
+        except asyncio.CancelledError:
+            return
+        finally:
+            tt.finish_turn(epoch)
+
+    async def _launch_voice_chat(user_text: str, epoch: int) -> None:
+        from app.protocol import UserChatPayload
+
+        msg = UserChatMessage(
+            id=_new_id("stt"),
+            ts=round(time.time(), 3),
+            payload=UserChatPayload(text=user_text),
+        )
+        task = asyncio.create_task(_stream_guarded_chat(msg, epoch), name=f"kurisu-stt-turn-{epoch}")
+        active_stt_manager.turn_taking.attach_task(epoch, task)
+
+    active_stt_manager.set_launch_chat(_launch_voice_chat)
 
     async def _on_pomodoro_complete(label: str, duration_sec: float) -> None:
         text = get_pomodoro_complete_reply(label, duration_sec, persona_store=active_persona)
@@ -248,6 +349,7 @@ def create_app(
         try:
             yield
         finally:
+            await active_stt_manager.stop()
             await active_pomodoro.stop()
             await active_perception.stop()
             if active_memory is not None and owns_memory:
@@ -260,6 +362,7 @@ def create_app(
     app.state.memory = active_memory
     app.state.tts = active_tts
     app.state.stt = active_stt
+    app.state.stt_manager = active_stt_manager
     app.state.perception = active_perception
     app.state.todos = active_todos
     app.state.pomodoro = active_pomodoro
@@ -511,16 +614,39 @@ def create_app(
 
     @app.get("/api/settings/audio")
     async def get_audio_settings() -> dict[str, Any]:
-        return get_audio_settings_view(state.config, state.stt)
+        return get_audio_settings_view(state.config, state.stt_manager.provider if state.stt_manager else state.stt)
 
     @app.post("/api/settings/audio")
     async def update_audio_settings(body: dict[str, Any] = Body(...)) -> JSONResponse:
         try:
             save_audio_settings(state.config, body)
+            if state.stt_manager is not None:
+                await state.stt_manager.reload_from_config()
+                state.stt = state.stt_manager.provider
             view = get_audio_settings_view(state.config, state.stt)
             return JSONResponse(status_code=200, content=view)
         except ValueError as exc:
             return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+
+    @app.get("/api/settings/stt")
+    async def get_stt_settings() -> dict[str, Any]:
+        return get_stt_settings_view(state.config)
+
+    @app.post("/api/settings/stt")
+    async def update_stt_settings(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        try:
+            view = save_stt_settings(state.config, body)
+            if state.stt_manager is not None:
+                await state.stt_manager.reload_from_config()
+                state.stt = state.stt_manager.provider
+                app.state.stt = state.stt
+            return JSONResponse(status_code=200, content=view)
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+
+    @app.post("/api/settings/stt/test")
+    async def test_stt_settings(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return await probe_stt_endpoint(state.config, body)
 
     @app.post("/api/settings/audio/test")
     async def test_audio_settings(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
@@ -591,6 +717,65 @@ def create_app(
         vk = 0x02 if swapped else 0x01
         pressed = bool(u32.GetAsyncKeyState(vk) & 0x8000)
         return {"ok": True, "pressed": pressed}
+
+    def _resolve_accelerator_primary_vk(accel: str) -> int:
+        """Map an Electron shortcut accelerator (e.g. `Alt+V`, `F4`, `Ctrl+Space`) to its trigger Win32 VK."""
+        tokens = [t.strip().upper() for t in (accel or "").replace("-", "+").split("+") if t.strip()]
+        modifiers = {
+            "ALT",
+            "OPTION",
+            "CTRL",
+            "CONTROL",
+            "CMDORCTRL",
+            "COMMANDORCONTROL",
+            "SHIFT",
+            "SUPER",
+            "META",
+            "WIN",
+            "COMMAND",
+            "CMD",
+        }
+        non_mod = [t for t in tokens if t not in modifiers]
+        key = non_mod[-1] if non_mod else (tokens[-1] if tokens else "V")
+        if len(key) == 1 and ("A" <= key <= "Z" or "0" <= key <= "9"):
+            return ord(key)
+        if key.startswith("F") and key[1:].isdigit():
+            fn = int(key[1:])
+            if 1 <= fn <= 24:
+                return 0x70 + fn - 1
+        named_vks = {
+            "SPACE": 0x20,
+            "TAB": 0x09,
+            "CAPSLOCK": 0x14,
+            "BACKQUOTE": 0xC0,
+            "`": 0xC0,
+            "~": 0xC0,
+            "MINUS": 0xBD,
+            "PLUS": 0xBB,
+            "=": 0xBB,
+            "[": 0xDB,
+            "]": 0xDD,
+            "\\": 0xDC,
+            ";": 0xBA,
+            "'": 0xDE,
+            ",": 0xBC,
+            ".": 0xBE,
+            "/": 0xBF,
+        }
+        return named_vks.get(key, 0x56)  # Default VK_V (0x56)
+
+    @app.get("/api/window/keystate")
+    async def check_physical_keystate(accel: str = Query(default="Alt+V")) -> dict[str, Any]:
+        """Return physical OS key-down state for Hold-to-Talk PTT release detection (zero keyboard hook)."""
+        import sys as _sys
+
+        vk = _resolve_accelerator_primary_vk(accel)
+        if _sys.platform != "win32":
+            return {"ok": True, "pressed": False, "vk": vk}
+        import ctypes
+
+        pressed = bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+        return {"ok": True, "pressed": pressed, "vk": vk}
 
     @app.get("/api/director/events")
     async def director_events(limit: int = Query(default=20, ge=1, le=100)) -> dict[str, Any]:
@@ -729,8 +914,18 @@ def create_app(
                 elif isinstance(msg, UserChatMessage):
                     if state.perception is not None:
                         state.perception.on_user_interaction()
-                    async for reply_msg in state.router.stream_chat_events(msg):
-                        await state.send_to_client(websocket, reply_msg)
+                    tt = active_stt_manager.turn_taking
+                    if (
+                        (tt.active is not None and tt.active.task is not None and not tt.active.task.done())
+                        or tt.assistant_playing
+                    ):
+                        await tt.interrupt_active(reason="user_chat", commit_spoken=True)
+                    epoch = tt.begin_turn(msg.payload.text)
+                    chat_task = asyncio.create_task(
+                        _stream_guarded_chat(msg, epoch, target_ws=websocket),
+                        name=f"kurisu-ws-chat-{epoch}",
+                    )
+                    tt.attach_task(epoch, chat_task)
                 elif isinstance(msg, UserConfirmReplyMessage):
                     state.record_confirm_reply(msg)
                     if state.perception is not None:
@@ -744,6 +939,39 @@ def create_app(
             async with state._send_lock:
                 state.connections.discard(websocket)
             logger.info("WS client removed (total=%d)", len(state.connections))
+
+    @app.websocket("/ws/audio")
+    async def audio_websocket_endpoint(websocket: WebSocket) -> None:
+        await websocket.accept()
+        async with active_stt_manager._send_lock:
+            active_stt_manager.connections.add(websocket)
+        try:
+            await active_stt_manager._broadcast_status()
+            while True:
+                packet = await websocket.receive()
+                if packet.get("type") == "websocket.disconnect":
+                    break
+                raw_bytes = packet.get("bytes")
+                if raw_bytes is not None:
+                    await active_stt_manager.handle_pcm_frame(raw_bytes)
+                    continue
+                raw_text = packet.get("text")
+                if raw_text is not None:
+                    import json as _json
+
+                    try:
+                        payload = _json.loads(raw_text)
+                    except _json.JSONDecodeError:
+                        continue
+                    if isinstance(payload, dict):
+                        await active_stt_manager.handle_control_frame(payload)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            async with active_stt_manager._send_lock:
+                active_stt_manager.connections.discard(websocket)
+            if not active_stt_manager.connections:
+                await active_stt_manager.stop()
 
     return app
 

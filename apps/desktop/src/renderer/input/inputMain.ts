@@ -21,6 +21,7 @@ function initInputWindow(): void {
   const cardEl = document.getElementById('input-card') as HTMLDivElement;
   const stripEl = document.getElementById('attachment-strip') as HTMLDivElement;
   const textarea = document.getElementById('chat-textarea') as HTMLTextAreaElement;
+  const btnMicPtt = document.getElementById('btn-mic-ptt') as HTMLButtonElement | null;
   const btnScreenshot = document.getElementById('btn-screenshot') as HTMLButtonElement;
   const btnClipboard = document.getElementById('btn-clipboard') as HTMLButtonElement;
   const btnSend = document.getElementById('btn-send') as HTMLButtonElement;
@@ -218,6 +219,32 @@ function initInputWindow(): void {
   btnScreenshot.addEventListener('click', () => {
     void desktop?.startScreenshotCapture();
   });
+
+  if (btnMicPtt && desktop) {
+    let micHolding = false;
+    const stopHolding = () => {
+      if (!micHolding) return;
+      micHolding = false;
+      btnMicPtt.classList.remove('recording');
+      btnMicPtt.textContent = '按住说话';
+      desktop.sendSttPttCommand('stop');
+      showHint('已发送语音识别');
+    };
+
+    btnMicPtt.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      micHolding = true;
+      btnMicPtt.classList.add('recording');
+      btnMicPtt.textContent = '松手发送';
+      desktop.sendSttPttCommand('start');
+      showHint('倾听中…');
+    });
+
+    window.addEventListener('pointerup', stopHolding);
+    window.addEventListener('pointercancel', stopHolding);
+    window.addEventListener('blur', stopHolding);
+  }
 
   btnSend.addEventListener('click', () => {
     submitCurrentMessage();

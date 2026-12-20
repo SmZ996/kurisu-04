@@ -19,7 +19,7 @@
 | **Core Spine（核心骨架）** | Electron 透明无边框置顶窗 + 像素级鼠标穿透 + 全局视线跟随 + 30/60fps 物理步长归一化 + 人物上方不抢焦点悬浮气泡 + Python 本地 WebSocket 核心服务 | 一切上层能力赖以运行的底座 |
 | **First Playable（首个闭环可玩版 · Phase 0~2）** | 桌宠在桌面活起来 + 悬浮输入框/快捷键文字对话 + 5 槽位多模型 API 路由首通（DeepSeek-V3 + Gemini 在线接口）+ 情绪/动作三层平滑联动 + 本地 `bge-m3` 四层记忆读写 + 纯气泡字幕闭环 + 手动截屏/剪贴板被动问答 | 不依赖外部 TTS 服务即可完整对话、看图、记事并展现角色神态 |
 | **Growth Tracks（既定扩展 · Phase 3~4）** | ① Fish Audio / GPT-SoVITS 流式语音与 `ParamMouthOpenY` 口型同步（含失败自动降级气泡）；② 后台内存差分 + 时间线拼图主动看屏；③ 全屏游戏/专注任务“自然询问 → 陪玩 / 安静暂退（退出自动回归）”状态机；④ 番茄钟/待办提醒 | 在首版底座稳固后按模块逐层挂载 |
-| **Parking Lot（暂存池 · 预留接口先不做）** | **STT 随时语音唤醒与实时语音对话**（本期仅在协议与后端保留 `STTProvider` 抽象接口与事件桩，不引入麦克风常驻监听与回声消除）；多角色皮肤热切换；插件市场 | 防止首轮开发范围递归膨胀 |
+| **Parking Lot（`v1.0` 暂存池 → `v2.0` 演进范围）** | **`v2.0` 已立项启动（Phase 5~7）**：① 外放抗干扰全双工 STT（Chromium `AEC3` + 百炼/Soniox/本地离线接口 + 按键/自动双模 + 开口即打断）；② 异步后台工具流 + 联网查资料/文档速读 + 剪贴板/受控文件整理小助手（带 `[F8/F9]` 无焦点审批）；③ 「Amadeus 实验笔记与历史对话」轻量抽屉。<br>**暂缓不做**：外部编程 CLI 委派、MCP 插件市场、多角色皮肤热切换 | 保持范围克制，按阶段门控推进 |
 
 ---
 
@@ -148,5 +148,35 @@ e:\Makise Kurisu\
 ## 5. 合规、许可与工程红线
 
 1. **模型署名与非商用红线**：`assets/model/Kurisu04/` 必须完整保留原作者 `LICENSE.md` 与署名 `Kurisu 04 by @linaqruf_ × Astra · STEINS;GATE fan model`，严禁任何形式的售卖或付费捆绑。
-2. **代码许可证洁净度**：本机 MaiBot 的 `A_memorix` 带有 GPL 协议声明；本工程仅参考其分层记忆、双路检索、半衰期公式与缩略图差分思想，**所有 Python 与前端代码必须从零独立编写，严禁直接复制粘贴 MaiBot 源码文件**。
-3. **游戏焦点与隐私红线**：全屏游戏弹窗与桌宠气泡严禁抢夺前台窗口键鼠焦点（`focusable: false` + 全局快捷键响应）；后台定时截屏全程在内存 `BytesIO` 处理，绝不向磁盘写入偷偷保存的屏幕截图，且命中隐私黑名单窗口时立即跳过。
+2. **代码许可证洁净度**：本机参考过的 `MaiBot`（GPLv3）、`eidolon-sc`（AGPLv3）及外部对标仓库 `Code-Amadeus/Amadeus`（AGPL-3.0）均受强传染性开源协议约束；本工程仅在洁净室条件下参考架构与交互思想，**所有 Python 与前端代码、配置及提示词必须从零独立编写，严禁复制粘贴任何第三方源码**。
+3. **游戏焦点与隐私红线**：全屏游戏弹窗与桌宠气泡严禁抢夺前台窗口键鼠焦点（`focusable: false` + 全局快捷键响应）；后台定时截屏全程在内存 `BytesIO` 处理，绝不向磁盘写入偷偷保存的屏幕截图，且命中隐私黑名单窗口时立即跳过；`v2.0` 本地文件/系统工具必须区分只读与写入，一切改动类操作均须经顶部不抢焦点 `[F8] 批准 / [F9] 驳回` 确认（禁绝永久删除，仅支持归档移动或授权目录写入）。
+
+---
+
+## 6. `v2.0` 架构演进：外放全双工听觉（STT）与异步实用助理（Phase 5 ~ Phase 7）
+
+### 6.1 外放抗干扰全双工 STT 与双段式开口打断架构（Phase 5）
+- **同进程 `Chromium AEC3` 硬件级回声消除（零 C++ 扩展编译依赖）**：
+  - 红莉栖的语音在 Electron 渲染进程经 WebAudio 播放；麦克风采集同样放在 Electron 渲染进程（`navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } })` + `AudioWorklet` / WebAudio 重采样为 `16000 Hz, 16-bit mono PCM`，每 `100ms = 3200 bytes` 一包），直接利用 Chromium 内置工业级 `AEC3` 以自身音频输出为参考信号实时滤除音箱外放回声，免除 Python `PyAudio` 编译与手动延迟滑块。
+- **双拾音模式与三引擎可插拔架构**：
+  - **模式切换**：支持 **`auto`（自动识别 · 外放全双工）** 与 **`ptt`（按键说话 · 全局快捷键默认 `Alt+V` 按住收音松手即发 / 输入框麦克风按钮）**。
+  - **引擎矩阵（统一实现 `STTProvider`）**：
+    1. **`bailian`（阿里云百炼 DashScope WebSocket 实时识别）**：支持北京/新加坡地域自动探活与记忆、`vad_model = "near_meeting_16k"` 近讲抗噪（过滤咳嗽与键盘杂音）、中日双语提示、静音保活（防 23s 断连）及牧濑红莉栖/Amadeus 专属热词；
+    2. **`soniox`（Soniox WebSocket 低延迟流式识别）**：毫秒级逐词流式转写与端点检测，支持独立 `proxy_url`；
+    3. **`local_offline`（本地离线识别标准接入接口）**：面向本机离线 `SenseVoiceSmall` / `Faster-Whisper` 等兼容 `POST /v1/audio/transcriptions` 服务的标准适配器（进全屏游戏陪玩时可自动暂停常驻监听或释放资源）。
+- **独立音频流通道（`ws://127.0.0.1:18765/ws/audio`）与 `TurnTaking + turn_epoch` 瞬时打断**：
+  - 独立于 `/ws` 主控协议，避免 10 包/秒二进制音频走 Base64 与 JSON Schema 校验开销：
+    - **前端 → 后端**：二进制帧传 `16kHz s16le PCM`；文本帧传 `audio.session_start` / `audio.ptt_end` / `audio.session_stop` / `audio.playback_state`（实时上报 `playing` 与实际已开口播出的 `spoken_utterance_ids`）。
+    - **后端 → 前端**：文本帧传 `stt.status` / `stt.transcript`（含 `is_final`）/ `stt.interrupt`（`turn_epoch` + `action: "duck" | "restore" | "abort"`）。
+  - **补充 vs 打断 & 语义回声二次防线**：
+    - 后端比对实时转写片段与红莉栖当前/刚播完的 `spoken_text` 及中文字幕重合度，彻底拦截极端大音量外放残余漏音；
+    - 红莉栖尚未真正出声前（`spoken == false`）用户继续说话视为**「补充」**（静默丢弃未出声草稿，拼接新话重新回答）；红莉栖已出声后（`spoken == true`）一旦实词确认（或按下 PTT / 发送新文字），立即递增 `turn_epoch` 下发 `stt.interrupt(action="abort")` 切断在途 TTS 合成与前端 WebAudio 队列，且**仅将 `spoken_utterance_ids` 中已真正说出口的句子写入对话记忆**。
+
+### 6.2 异步后台工具流与受控桌面工具包（Phase 6）
+- **前台陪聊与后台办事解耦（`BackgroundTaskRunner`）**：`Slot D` 升级支持后台异步任务；耗时检索或文档整理在后台协程执行并沉淀为持久化 `Artifact`（实验产物），期间 `Slot C` 日常对话零阻塞，任务完成后主动向驾驶员作角色化简报。
+- **内置实用工具包与无焦点审批**：
+  - **工具包 ①（联网查资料与网页/本地文档速读）**：联网搜索（免 Key 搜索兜底 + 可选 Tavily/博查 API）、指定 URL 网页正文提取、本地 `PDF / Markdown / TXT / Log` 速读（经 `Slot A` 无状态浓缩后交红莉栖汇报并存为实验笔记）。
+  - **工具包 ②（剪贴板/文件整理与系统小助手）**：剪贴板文本翻译/润色/提炼、本机 CPU/内存/磁盘/GPU 状态查询、指定目录文件分类归档预览与笔记写入。只读工具直接放行；一切写文件、移动归档文件或受限系统命令必须复用 `assistant.confirm_prompt` 触发顶部不抢焦点 **`[F8] 批准执行 / [F9] 驳回`** 确认条。
+
+### 6.3 「Amadeus 实验笔记与对话历史」轻量抽屉（Phase 7）
+- 新增独立按需唤出子窗 `notebookWindow`（快捷键 `Ctrl+Alt+N` / 托盘菜单 / 气泡产物角标唤出；主窗严保 `focusable: false`），通过 `/api/notebook/*` 提供三页签：**① 实验产物（Artifacts Markdown 阅读、一键复制与导出 `.md`）**、**② 近期对话与语音转写回溯**、**③ 后台任务进度、番茄钟与待办直接勾选看板**。

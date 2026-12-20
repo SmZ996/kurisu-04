@@ -395,3 +395,51 @@ body,
     transform: scale(1.1);
   }
 }
+
+/* Non-focus-stealing, click-through STT auditory status capsule */
+.kurisu-stt-capsule {
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 310px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(16, 19, 27, 0.82);
+  border: 1px solid rgba(229, 115, 104, 0.45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(8px);
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #f4f5f8;
+  animation: bubbleFadeIn 140ms ease-out;
+}
+
+.stt-capsule-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amadeus-accent);
+  flex-shrink: 0;
+  animation: dotPulse 1.15s infinite ease-in-out;
+}
+
+.kurisu-stt-capsule.recognizing .stt-capsule-dot {
+  background: #6ee7a8;
+}
+
+.kurisu-stt-capsule.final .stt-capsule-dot {
+  background: #6ee7a8;
+  animation: none;
+}
+
+.kurisu-stt-capsule.notice .stt-capsule-dot {
+  background: #f5b961;
+  animation: none;
+}
+
+.stt-capsule-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

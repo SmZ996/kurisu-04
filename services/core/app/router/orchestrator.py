@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -163,6 +163,7 @@ class MultiModelRouter:
         self.tts_service: TTSService = tts_service or TTSService(config)
         self._history: deque[_TurnRecord] = deque(maxlen=history_turns)
         self.last_route: RouteResult | None = None
+        self.on_voice_line_emitted: Callable[[str, str | None, str], None] | None = None
 
     def set_memory_provider(self, provider: MemoryContextProvider) -> None:
         """Mount WP-2.2 four-layer memory engine seamlessly without touching router logic."""
@@ -211,6 +212,8 @@ class MultiModelRouter:
                 voice_line = clean_spoken_text(text) or (spoken_text or "").strip()
 
             if voice_line:
+                if self.on_voice_line_emitted is not None:
+                    self.on_voice_line_emitted(text, voice_line, utt_id)
                 tts_res = await self.tts_service.synthesize_chunk(
                     voice_line,
                     expression=expression,
@@ -406,7 +409,7 @@ class MultiModelRouter:
             ChatMessage(role="user", content=cleaned),
         ]
         try:
-            async with asyncio.timeout(4.5):
+            async with asyncio.timeout(9.0):
                 res, _ = await self._complete_with_fallback("fast_gate", messages)
             from app.router.tag_parser import StreamingTagStripper
 
@@ -414,7 +417,7 @@ class MultiModelRouter:
             ja = (stripper.feed(res.text).text + stripper.flush().text).strip().strip("「」『』\"'")
             return ja
         except Exception as exc:
-            logger.warning("Japanese fallback translation skipped (%s)", exc)
+            logger.warning("Japanese fallback translation skipped (%r)", exc)
             return ""
 
     async def _condense_text(self, raw_text: str, target_chars: int) -> tuple[str, int]:
@@ -544,8 +547,17 @@ class MultiModelRouter:
         msg: UserChatMessage,
         *,
         utterance_id: str | None = None,
+        epoch_checker: Any | None = None,
+        on_chunk_emitted: Any | None = None,
     ) -> AsyncIterator[OutboundMessage]:
-        """Execute 3-channel routing and yield schema-valid WS outbound messages."""
+        """Execute 3-channel routing and yield schema-valid WS outbound messages.
+
+        Optional `epoch_checker() -> bool` aborts stale LLM/TTS generation immediately on interrupt.
+        Optional `on_chunk_emitted(utterance_id, text_chunk, spoken_text, chunk_id, channel)` reports
+        each emitted sentence for semantic echo guard and exact spoken-only memory truncation.
+        """
+        def _still_current() -> bool:
+            return epoch_checker is None or bool(epoch_checker())
         t0 = time.perf_counter()
         utt_id = utterance_id or _new_id("chat")
         user_text = msg.payload.text.strip()
@@ -727,6 +739,17 @@ class MultiModelRouter:
                     voice_line = text_chunk.strip() or (spoken_text or "").strip()
 
                 if voice_line:
+                    if not _still_current():
+                        return AssistantPerformMessage(
+                            id=_new_id("srv"),
+                            ts=_now(),
+                            payload=AssistantPerformPayload(
+                                utterance_id=utt_id,
+                                text_chunk="",
+                                mode="bubble_only",
+                                is_final=True,
+                            ),
+                        )
                     tts_res = await self.tts_service.synthesize_chunk(
                         voice_line,
                         expression=active_expression,
@@ -762,10 +785,14 @@ class MultiModelRouter:
                 ),
             )
 
+        interrupted = False
         try:
             async for token, target, fb_idx in self._stream_with_fallback(
                 slot_to_stream, stream_messages
             ):
+                if not _still_current():
+                    interrupted = True
+                    return
                 if first_token_ms is None:
                     first_token_ms = round((time.perf_counter() - t0) * 1000, 2)
                     used_target = target
@@ -773,6 +800,9 @@ class MultiModelRouter:
 
                 emitted_chunks = chunker.feed(token)
                 for seg in emitted_chunks:
+                    if not _still_current():
+                        interrupted = True
+                        return
                     if not speaking_emitted:
                         speaking_emitted = True
                         yield AssistantStateMessage(
@@ -780,17 +810,26 @@ class MultiModelRouter:
                             ts=_now(),
                             payload=AssistantStatePayload(status="speaking"),
                         )
-                    collected_clean_parts.append(seg.text)
-                    yield await _build_perform_message(
+                    perf_msg = await _build_perform_message(
                         seg.text,
                         spoken_text=seg.spoken_text,
                         expression=seg.expression,
                         motion=seg.motion,
                         is_final=False,
                     )
+                    if not _still_current():
+                        interrupted = True
+                        return
+                    collected_clean_parts.append(seg.text)
+                    if on_chunk_emitted is not None:
+                        on_chunk_emitted(utt_id, seg.text, seg.spoken_text, perf_msg.id, channel)
+                    yield perf_msg
 
             tail_chunks = chunker.finish()
             for idx, seg in enumerate(tail_chunks):
+                if not _still_current():
+                    interrupted = True
+                    return
                 if not speaking_emitted:
                     speaking_emitted = True
                     yield AssistantStateMessage(
@@ -798,16 +837,22 @@ class MultiModelRouter:
                         ts=_now(),
                         payload=AssistantStatePayload(status="speaking"),
                     )
-                collected_clean_parts.append(seg.text)
-                yield await _build_perform_message(
+                perf_msg = await _build_perform_message(
                     seg.text,
                     spoken_text=seg.spoken_text,
                     expression=seg.expression,
                     motion=seg.motion,
                     is_final=(idx == len(tail_chunks) - 1),
                 )
+                if not _still_current():
+                    interrupted = True
+                    return
+                collected_clean_parts.append(seg.text)
+                if on_chunk_emitted is not None:
+                    on_chunk_emitted(utt_id, seg.text, seg.spoken_text, perf_msg.id, channel)
+                yield perf_msg
 
-            if not tail_chunks and speaking_emitted:
+            if not tail_chunks and speaking_emitted and _still_current():
                 # Stream ended right after a punctuation flush -> emit clean terminal frame.
                 yield await _build_perform_message("", is_final=True)
 
@@ -826,13 +871,19 @@ class MultiModelRouter:
                 final_text=final_text,
             )
 
-            if final_text:
+            if final_text and _still_current():
                 turn_user = user_text or "（附件消息）"
                 self._history.append(_TurnRecord(user=turn_user, assistant=final_text))
                 await self.memory_provider.record_turn(
                     turn_user, final_text, channel=channel
                 )
+        except asyncio.CancelledError:
+            interrupted = True
+            raise
         except Exception as exc:
+            if not _still_current():
+                interrupted = True
+                return
             err_text = get_all_slots_failed_reply(self.persona_store)
             logger.error("Router failed across all candidates on channel=%s: %s", channel, exc)
             total_ms = round((time.perf_counter() - t0) * 1000, 2)
@@ -856,8 +907,9 @@ class MultiModelRouter:
                 ),
             )
         finally:
-            yield AssistantStateMessage(
-                id=_new_id("srv"),
-                ts=_now(),
-                payload=AssistantStatePayload(status="idle"),
-            )
+            if not interrupted and _still_current():
+                yield AssistantStateMessage(
+                    id=_new_id("srv"),
+                    ts=_now(),
+                    payload=AssistantStatePayload(status="idle"),
+                )

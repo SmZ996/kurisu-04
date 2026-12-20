@@ -6,7 +6,8 @@ import {
   ipcMain,
   net,
   protocol,
-  screen
+  screen,
+  session
 } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,7 +29,13 @@ import {
   type SettingsTabName,
   type SnipCropRect,
   type SnipInitPayload,
-  type StateChangeOrigin
+  type StateChangeOrigin,
+  type SttMode,
+  type SttProviderName,
+  type SttPttCommand,
+  type SttQuickMode,
+  type SttSettingsData,
+  type SttSettingsView
 } from '../shared/ipc';
 import type { PendingAttachment } from '../shared/attachments';
 import type { ConfirmChoice, FpsOption, TtsMode, WindowAction } from '../shared/protocol';
@@ -111,6 +118,9 @@ let latestHoverReport: (RendererHoverReport & { updatedAt: number }) | null = nu
 let confirmShortcutsRegistered = false;
 let activeInputShortcut: string | null = null;
 let activeRestoreShortcut: string | null = null;
+let activePttShortcut: string | null = null;
+let pttHotkeyHolding = false;
+let pttReleasePollTimer: NodeJS.Timeout | null = null;
 let smokeTimeoutTimer: NodeJS.Timeout | null = null;
 let quitCleanupDone = false;
 
@@ -236,8 +246,72 @@ function readInitialAudioConfig(repoRoot: string): {
   return { ttsMode, showBubbleWithVoice };
 }
 
+function readInitialSttConfig(repoRoot: string): {
+  enabled: boolean;
+  mode: SttMode;
+  provider: SttProviderName;
+  pttHotkey: string;
+  micDeviceId: string;
+  pauseInCompanionGame: boolean;
+} {
+  let enabled = false;
+  let mode: SttMode = 'auto';
+  let provider: SttProviderName = 'bailian';
+  let pttHotkey = 'Alt+V';
+  let micDeviceId = '';
+  let pauseInCompanionGame = true;
+  let foundAny = false;
+
+  for (const rel of ['config/settings.toml', 'config/settings.example.toml']) {
+    const full = path.resolve(repoRoot, rel);
+    if (!fs.existsSync(full)) continue;
+    try {
+      const content = fs.readFileSync(full, 'utf8');
+      const sec = content.match(/\[stt\]([\s\S]*?)(?:\r?\n\[|$)/);
+      if (!sec) continue;
+      const body = sec[1];
+      const em = body.match(/^\s*enabled\s*=\s*(true|false)/m);
+      if (em) {
+        enabled = em[1] === 'true';
+        foundAny = true;
+      }
+      const mm = body.match(/^\s*mode\s*=\s*["']([^"']+)["']/m);
+      if (mm && (mm[1] === 'auto' || mm[1] === 'ptt')) {
+        mode = mm[1];
+      }
+      const pm = body.match(/^\s*provider\s*=\s*["']([^"']+)["']/m);
+      if (
+        pm &&
+        (pm[1] === 'bailian' ||
+          pm[1] === 'soniox' ||
+          pm[1] === 'local_offline' ||
+          pm[1] === 'disabled')
+      ) {
+        provider = pm[1];
+      }
+      const hm = body.match(/^\s*ptt_hotkey\s*=\s*["']([^"']+)["']/m);
+      if (hm && hm[1].trim()) {
+        pttHotkey = hm[1].trim();
+      }
+      const dm = body.match(/^\s*mic_device_id\s*=\s*["']([^"']*)["']/m);
+      if (dm) {
+        micDeviceId = dm[1].trim();
+      }
+      const cm = body.match(/^\s*pause_in_companion_game\s*=\s*(true|false)/m);
+      if (cm) {
+        pauseInCompanionGame = cm[1] === 'true';
+      }
+      if (foundAny) break;
+    } catch {
+      // ignore malformed user file
+    }
+  }
+  return { enabled, mode, provider, pttHotkey, micDeviceId, pauseInCompanionGame };
+}
+
 const initialAudioConfig = readInitialAudioConfig(REPO_ROOT);
 const initialPerceptionConfig = readInitialPerceptionConfig(REPO_ROOT);
+const initialSttConfig = readInitialSttConfig(REPO_ROOT);
 
 const state: DesktopStateSnapshot = {
   fps: 60,
@@ -249,6 +323,12 @@ const state: DesktopStateSnapshot = {
   bubbleOnlyMute: initialAudioConfig.ttsMode === 'bubble_only',
   ttsMode: initialAudioConfig.ttsMode,
   showBubbleWithVoice: initialAudioConfig.showBubbleWithVoice,
+  sttEnabled: initialSttConfig.enabled,
+  sttMode: initialSttConfig.mode,
+  sttProvider: initialSttConfig.provider,
+  sttPttHotkey: initialSttConfig.pttHotkey,
+  sttMicDeviceId: initialSttConfig.micDeviceId,
+  sttPauseInCompanionGame: initialSttConfig.pauseInCompanionGame,
   mockPanelVisible: false,
   inputVisible: false,
   hibernated: false,
@@ -711,6 +791,117 @@ function unregisterRestoreShortcut(): void {
     // ignore cleanup errors on exit
   }
   activeRestoreShortcut = null;
+}
+
+function stopPttReleasePolling(emitStopIfHolding: boolean): void {
+  if (pttReleasePollTimer !== null) {
+    clearInterval(pttReleasePollTimer);
+    pttReleasePollTimer = null;
+  }
+  if (pttHotkeyHolding) {
+    pttHotkeyHolding = false;
+    if (emitStopIfHolding) {
+      dispatchSttPttCommand('stop');
+    }
+  }
+}
+
+function unregisterPttShortcut(): void {
+  stopPttReleasePolling(true);
+  if (!activePttShortcut) return;
+  try {
+    globalShortcut.unregister(activePttShortcut);
+  } catch {
+    // ignore cleanup errors on exit
+  }
+  activePttShortcut = null;
+}
+
+function dispatchSttPttCommand(command: SttPttCommand): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IPC_CHANNELS.STT_PTT_COMMAND, command);
+  }
+}
+
+function startPttReleasePolling(accel: string): void {
+  if (pttReleasePollTimer !== null) {
+    clearInterval(pttReleasePollTimer);
+    pttReleasePollTimer = null;
+  }
+  let checkInFlight = false;
+  let consecutiveErrors = 0;
+  pttReleasePollTimer = setInterval(() => {
+    if (!pttHotkeyHolding) {
+      stopPttReleasePolling(false);
+      return;
+    }
+    if (checkInFlight) return;
+    checkInFlight = true;
+    void callBackendJson(
+      `/api/window/keystate?accel=${encodeURIComponent(accel)}`,
+      'GET'
+    )
+      .then((res) => {
+        consecutiveErrors = 0;
+        const pressed = Boolean((res as { pressed?: boolean })?.pressed);
+        if (!pressed && pttHotkeyHolding) {
+          stopPttReleasePolling(true);
+        }
+      })
+      .catch(() => {
+        consecutiveErrors += 1;
+        // Safety release if backend went offline mid-hold
+        if (consecutiveErrors >= 15 && pttHotkeyHolding) {
+          stopPttReleasePolling(true);
+        }
+      })
+      .finally(() => {
+        checkInFlight = false;
+      });
+  }, 45);
+}
+
+function registerPttShortcut(hotkey?: string): void {
+  unregisterPttShortcut();
+  if (IS_SMOKE_TEST || IS_E2E_SMOKE) return;
+  const accel = (hotkey ?? state.sttPttHotkey ?? 'Alt+V').trim();
+  if (!accel) return;
+  try {
+    if (
+      globalShortcut.register(accel, () => {
+        // Ignore OS key-repeat events while user is physically holding the PTT key down!
+        if (pttHotkeyHolding || state.hibernated) return;
+        pttHotkeyHolding = true;
+        dispatchSttPttCommand('start');
+        startPttReleasePolling(accel);
+      })
+    ) {
+      activePttShortcut = accel;
+    }
+  } catch {
+    activePttShortcut = null;
+  }
+}
+
+function applySttQuickMode(quickMode: SttQuickMode): void {
+  const nextEnabled = quickMode !== 'off';
+  const nextMode: SttMode = quickMode === 'ptt' ? 'ptt' : 'auto';
+  const changed = state.sttEnabled !== nextEnabled || (nextEnabled && state.sttMode !== nextMode);
+  state.sttEnabled = nextEnabled;
+  if (nextEnabled) {
+    state.sttMode = nextMode;
+  }
+  if (changed) {
+    broadcastState('user');
+  } else {
+    trayManager?.rebuildMenu(state);
+  }
+  void callBackendJson('/api/settings/stt', 'POST', {
+    enabled: state.sttEnabled,
+    mode: state.sttMode
+  }).catch(() => {
+    // ignore offline persistence errors
+  });
 }
 
 function positionInputWindow(): void {
@@ -1698,6 +1889,128 @@ function setupIpc(): void {
     }
   });
 
+  ipcMain.handle(IPC_CHANNELS.GET_STT_SETTINGS, async () => {
+    try {
+      const res = (await callBackendJson('/api/settings/stt', 'GET')) as SttSettingsView;
+      if (res && typeof res.enabled === 'boolean') {
+        state.sttEnabled = res.enabled;
+        if (res.mode === 'auto' || res.mode === 'ptt') state.sttMode = res.mode;
+        if (res.provider) state.sttProvider = res.provider;
+        if (typeof res.ptt_hotkey === 'string' && res.ptt_hotkey.trim()) {
+          state.sttPttHotkey = res.ptt_hotkey.trim();
+        }
+        if (typeof res.mic_device_id === 'string') {
+          state.sttMicDeviceId = res.mic_device_id;
+        }
+        if (typeof res.pause_in_companion_game === 'boolean') {
+          state.sttPauseInCompanionGame = res.pause_in_companion_game;
+        }
+        trayManager?.rebuildMenu(state);
+      }
+      return { ok: true, ...res };
+    } catch (err) {
+      return {
+        ok: false,
+        enabled: state.sttEnabled,
+        mode: state.sttMode,
+        ptt_hotkey: state.sttPttHotkey,
+        mic_device_id: state.sttMicDeviceId,
+        pause_in_companion_game: state.sttPauseInCompanionGame,
+        provider: state.sttProvider === 'disabled' ? 'bailian' : state.sttProvider,
+        bailian: {
+          api_key_configured: false,
+          api_key: '',
+          clear_api_key: false,
+          region: 'auto',
+          detected_region: '',
+          model: 'qwen-audio-3.1-asr-flash-streaming',
+          hotwords_enabled: true
+        },
+        soniox: {
+          api_key_configured: false,
+          api_key: '',
+          clear_api_key: false,
+          model: 'stt-rt-v6',
+          proxy_url: ''
+        },
+        local_offline: {
+          base_url: 'http://127.0.0.1:9890',
+          endpoint: '/v1/audio/transcriptions',
+          model: 'sensevoice-small',
+          language: 'auto'
+        },
+        error: `无法读取语音识别设置：${err instanceof Error ? err.message : String(err)}`
+      };
+    }
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SAVE_STT_SETTINGS,
+    async (_event, payload: Partial<SttSettingsData>) => {
+      try {
+        const res = (await callBackendJson(
+          '/api/settings/stt',
+          'POST',
+          payload
+        )) as SttSettingsView;
+        if (res && typeof res.enabled === 'boolean') {
+          state.sttEnabled = res.enabled;
+          if (res.mode === 'auto' || res.mode === 'ptt') state.sttMode = res.mode;
+          if (res.provider) state.sttProvider = res.provider;
+          if (typeof res.ptt_hotkey === 'string' && res.ptt_hotkey.trim()) {
+            const nextHotkey = res.ptt_hotkey.trim();
+            if (nextHotkey !== state.sttPttHotkey) {
+              state.sttPttHotkey = nextHotkey;
+              registerPttShortcut(nextHotkey);
+            }
+          }
+          if (typeof res.mic_device_id === 'string') {
+            state.sttMicDeviceId = res.mic_device_id;
+          }
+          if (typeof res.pause_in_companion_game === 'boolean') {
+            state.sttPauseInCompanionGame = res.pause_in_companion_game;
+          }
+          broadcastState('user');
+        }
+        return { ok: true, ...res };
+      } catch (err) {
+        return {
+          ok: false,
+          error: `保存语音识别设置失败：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.TEST_STT_SETTINGS,
+    async (_event, payload?: Partial<SttSettingsData>) => {
+      try {
+        return await callBackendJson('/api/settings/stt/test', 'POST', payload ?? {});
+      } catch (err) {
+        return {
+          ok: false,
+          provider: payload?.provider ?? state.sttProvider,
+          detected_region: '',
+          latency_ms: 0,
+          detail: `测试语音识别连通性失败：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.on(IPC_CHANNELS.STT_PTT_COMMAND, (_event, command: SttPttCommand) => {
+    if (command === 'start' || command === 'stop' || command === 'toggle') {
+      dispatchSttPttCommand(command);
+    }
+  });
+
+  ipcMain.on(IPC_CHANNELS.SET_STT_QUICK_MODE, (_event, mode: SttQuickMode) => {
+    if (mode === 'off' || mode === 'auto' || mode === 'ptt') {
+      applySttQuickMode(mode);
+    }
+  });
+
   ipcMain.handle(IPC_CHANNELS.GET_MEMORIES, async (_event, query?: string) => {
     try {
       const trimmed = typeof query === 'string' ? query.trim() : '';
@@ -1771,6 +2084,29 @@ if (!hasSingleInstanceLock) {
   }
 
   app.whenReady().then(() => {
+  // Explicitly grant local microphone (`media`) permission for Kurisu's own local renderer windows
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+    if (permission === 'media') {
+      return (
+        !requestingOrigin ||
+        requestingOrigin.startsWith('file://') ||
+        requestingOrigin.startsWith('http://127.0.0.1:') ||
+        requestingOrigin.startsWith('http://localhost:')
+      );
+    }
+    return false;
+  });
+  session.defaultSession.setPermissionRequestHandler(
+    (_webContents, permission, callback, details) => {
+      const origin = details.requestingUrl ?? '';
+      const isLocalApp =
+        origin.startsWith('file://') ||
+        origin.startsWith('http://127.0.0.1:') ||
+        origin.startsWith('http://localhost:');
+      callback(permission === 'media' && isLocalApp);
+    }
+  );
+
   registerAssetProtocol();
   setupIpc();
 
@@ -1811,6 +2147,7 @@ if (!hasSingleInstanceLock) {
   if (!IS_SMOKE_TEST) {
     const shortcutLabel = registerInputShortcut();
     const restoreShortcutLabel = registerRestoreShortcut();
+    registerPttShortcut(state.sttPttHotkey);
     trayManager = new KurisuTrayManager(
       REPO_ROOT,
       state,
@@ -1869,6 +2206,9 @@ if (!hasSingleInstanceLock) {
             // In-memory WS system.toggle already took effect; ignore offline persistence errors
           });
         }
+      },
+      onSetSttQuickMode: (quickMode) => {
+        applySttQuickMode(quickMode);
       },
       onToggleMockPanel: () => {
         state.mockPanelVisible = !state.mockPanelVisible;
@@ -1951,6 +2291,7 @@ app.on('will-quit', () => {
   unregisterConfirmShortcuts();
   unregisterInputShortcut();
   unregisterRestoreShortcut();
+  unregisterPttShortcut();
   closeSnipWindow();
   closeSettingsWindow();
   if (inputWindow && !inputWindow.isDestroyed()) {

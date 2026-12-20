@@ -224,6 +224,24 @@ class RuntimeConfigStore:
             cfg = self._data.get("stt", {})
             return copy.deepcopy(cfg) if isinstance(cfg, dict) else {}
 
+    def resolve_stt_api_key(self, provider_name: str) -> str:
+        """Resolve STT API key: prefer explicit `api_key` in settings.toml, fallback to env var."""
+        stt_cfg = self.get_stt_config()
+        sub = stt_cfg.get(provider_name) or {}
+        if not isinstance(sub, dict):
+            return ""
+        direct = str(sub.get("api_key", "") or "").strip()
+        if direct:
+            return direct
+        default_env = {
+            "bailian": "DASHSCOPE_API_KEY",
+            "soniox": "SONIOX_API_KEY",
+        }.get(provider_name, "")
+        env_name = str(sub.get("api_key_env", default_env) or "").strip()
+        if env_name:
+            return os.environ.get(env_name, "").strip()
+        return ""
+
     def get_perception_config(self) -> dict[str, Any]:
         """Return a deep copy of `[perception]` section (or empty dict)."""
         with self._lock:

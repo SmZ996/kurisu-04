@@ -25,6 +25,34 @@ _SENTENCE_DELIMITERS = frozenset("。！？!?；;\n")
 _CLAUSE_DELIMITERS = frozenset("，,、")
 _OPEN_PARENS = frozenset("（(【")
 _CLOSE_PARENS = frozenset("）)】")
+_SPOKEN_CLOSERS = frozenset("」』）)\"'")
+
+
+def _split_spoken_sentences(spoken: str) -> list[str]:
+    """Split a multi-sentence `[ja:...]` block into individual Japanese sentences for 1-to-1 pairing."""
+    raw = (spoken or "").strip()
+    if not raw:
+        return []
+    parts: list[str] = []
+    buf: list[str] = []
+    n = len(raw)
+    i = 0
+    while i < n:
+        ch = raw[i]
+        buf.append(ch)
+        if ch in _SENTENCE_DELIMITERS:
+            while i + 1 < n and (raw[i + 1] in _SENTENCE_DELIMITERS or raw[i + 1] in _SPOKEN_CLOSERS):
+                i += 1
+                buf.append(raw[i])
+            piece = "".join(buf).strip()
+            if piece:
+                parts.append(piece)
+            buf = []
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
 
 
 def normalize_expression(raw: str | None) -> str | None:
@@ -229,14 +257,31 @@ class StreamingBubbleChunker:
         self._flush_on_paren_close: bool = False
 
     def _consume_segment(self, seg: ParsedSegment) -> list[EmittedBubbleChunk]:
+        emitted: list[EmittedBubbleChunk] = []
+        # If a new `[ja:...]` block starts while leftover JA sentences from the previous tag block remain
+        # and we have pending un-punctuated text, flush them together before queueing the new block.
+        if seg.spoken_text and self._pending_spoken and self._text_buf.strip():
+            chunk_text = self._text_buf.strip()
+            self._text_buf = ""
+            emitted.append(
+                EmittedBubbleChunk(
+                    text=chunk_text,
+                    expression=self._pending_expr,
+                    motion=self._pending_motion,
+                    spoken_text=" ".join(self._pending_spoken).strip() or None,
+                )
+            )
+            self._pending_expr = None
+            self._pending_motion = None
+            self._pending_spoken = []
+
         if seg.expression is not None:
             self._pending_expr = seg.expression
         if seg.motion is not None:
             self._pending_motion = seg.motion
         if seg.spoken_text:
-            self._pending_spoken.append(seg.spoken_text)
+            self._pending_spoken.extend(_split_spoken_sentences(seg.spoken_text))
 
-        emitted: list[EmittedBubbleChunk] = []
         for ch in seg.text:
             self._text_buf += ch
             if ch in _OPEN_PARENS:
@@ -260,18 +305,17 @@ class StreamingBubbleChunker:
                 chunk_text = self._text_buf.strip()
                 self._text_buf = ""
                 if chunk_text:
-                    spoken_joined = " ".join(self._pending_spoken).strip() or None
+                    spoken_one = self._pending_spoken.pop(0) if self._pending_spoken else None
                     emitted.append(
                         EmittedBubbleChunk(
                             text=chunk_text,
                             expression=self._pending_expr,
                             motion=self._pending_motion,
-                            spoken_text=spoken_joined,
+                            spoken_text=spoken_one,
                         )
                     )
                     self._pending_expr = None
                     self._pending_motion = None
-                    self._pending_spoken = []
         return emitted
 
     def feed(self, token_chunk: str) -> list[EmittedBubbleChunk]:

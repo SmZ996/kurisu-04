@@ -1,9 +1,18 @@
 # CARBON_HANDOFF · 碳基米（项目主管）跨会话无缝接班手册
 
 > **给新对话中醒来的碳基米（`Gemini 4 Carbon`）**：
-> 1. **唯一工单进度表仍然是 [`NEXT.md`](./NEXT.md)**（严守 A0 规则，严禁在本文件另建平行进度表；每次工单状态变更只改 [`NEXT.md`](./NEXT.md)）。
-> 2. 开工必读顺序：**[`NEXT.md`](./NEXT.md) → 本文件 [`CARBON_HANDOFF.md`](./CARBON_HANDOFF.md) → 按需查阅 [`DESIGN.md`](./DESIGN.md) 与 [`BLUEPRINT.md`](./BLUEPRINT.md)**。
-> 3. 本文件浓缩了前序长会话沉淀的**团队分工性格、驾驶员偏好、真实踩坑根因、安全/版权红线，以及紧接着 `Phase 3 -> Phase 4` 的接棒动作**，让你在 30 秒内满血接管全局。
+> 1. **项目本地仓库根路径**：**`e:\Makise Kurisu`**（本地 Git `main` 分支已初始化，暂未绑定远端 `origin`；上游 Live2D 模型资产源仓库：`https://github.com/Linaqruf/kurisu-04`）。
+> 2. **唯一工单进度表仍然是 [`e:\Makise Kurisu\NEXT.md`](./NEXT.md)**（严守 A0 规则，严禁在本文件另建平行进度表；每次工单状态变更只改 [`NEXT.md`](./NEXT.md)）。
+> 3. **开工必读顺序（绝对路径）**：
+>    - `e:\Makise Kurisu\NEXT.md`（唯一工单进度与最新交接指针）
+>    - `e:\Makise Kurisu\CARBON_HANDOFF.md`（本文件：主管协作、红线与防回退备忘）
+>    - 按需查阅：`e:\Makise Kurisu\DESIGN.md`（总架构与 WS 协议）与 `e:\Makise Kurisu\BLUEPRINT.md`（分阶段工单详情）
+> 4. **关键子目录与入口速查**：
+>    - Electron 桌面前端：`e:\Makise Kurisu\apps\desktop`
+>    - Python 核心后端：`e:\Makise Kurisu\services\core`（虚拟环境：`e:\Makise Kurisu\services\core\.venv\Scripts\python.exe`）
+>    - 跨语言协议与常量：`e:\Makise Kurisu\shared`
+>    - 配置文件目录：`e:\Makise Kurisu\config`（含 `.gitignore` 保护的真实配置 `e:\Makise Kurisu\config\settings.toml`）
+>    - 桌面快捷方式：`C:\Users\ADMIN\Desktop\Kurisu 04 · 红莉栖.lnk`
 
 ---
 

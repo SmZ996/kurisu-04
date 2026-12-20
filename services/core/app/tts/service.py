@@ -45,7 +45,7 @@ class TTSService:
         return {
             "mode": self.active_mode(),
             "preferred_engine": str(tts_cfg.get("preferred_engine") or "fish_audio").strip(),
-            "first_chunk_timeout_sec": float(tts_cfg.get("first_chunk_timeout_sec", 4.0)),
+            "first_chunk_timeout_sec": float(tts_cfg.get("first_chunk_timeout_sec", 12.0)),
             "fallback_to_bubble_on_error": bool(tts_cfg.get("fallback_to_bubble_on_error", True)),
             "mouth_envelope_hz": int(tts_cfg.get("mouth_envelope_hz", 30)),
             "fish_audio": {
@@ -83,6 +83,9 @@ class TTSService:
 
         tts_cfg = self.config.get_tts_config()
         timeout_sec = max(0.05, float(tts_cfg.get("first_chunk_timeout_sec", 4.0)))
+        if mode == "fish_audio" and timeout_sec >= 4.0:
+            # Online Fish Audio (especially free tier over proxy) regularly takes 4-9s on multi-clause lines.
+            timeout_sec = max(timeout_sec, 12.0)
         fallback_enabled = bool(tts_cfg.get("fallback_to_bubble_on_error", True))
         envelope_hz = max(5, int(tts_cfg.get("mouth_envelope_hz", 30)))
 

@@ -31,6 +31,10 @@ export type BackendStatus = 'starting' | 'managed' | 'external' | 'disconnected'
 
 export type BanterFrequency = 'high' | 'normal' | 'quiet';
 
+export type SttMode = 'auto' | 'ptt';
+export type SttProviderName = 'bailian' | 'soniox' | 'local_offline' | 'disabled';
+export type SttQuickMode = 'off' | 'auto' | 'ptt';
+
 export interface DesktopStateSnapshot {
   fps: FpsOption;
   lockedClickThrough: boolean;
@@ -41,6 +45,12 @@ export interface DesktopStateSnapshot {
   bubbleOnlyMute: boolean;
   ttsMode: TtsMode;
   showBubbleWithVoice: boolean;
+  sttEnabled: boolean;
+  sttMode: SttMode;
+  sttProvider: SttProviderName;
+  sttPttHotkey: string;
+  sttMicDeviceId: string;
+  sttPauseInCompanionGame: boolean;
   mockPanelVisible: boolean;
   inputVisible: boolean;
   hibernated: boolean;
@@ -265,7 +275,54 @@ export interface MemoryExportResult {
   [key: string]: unknown;
 }
 
-export type SttProviderOption = 'disabled' | 'openai_compatible' | 'bailian' | 'soniox';
+export type SttProviderOption = 'disabled' | 'bailian' | 'soniox' | 'local_offline' | 'openai_compatible';
+
+export interface SttSettingsData {
+  enabled: boolean;
+  mode: SttMode;
+  ptt_hotkey: string;
+  mic_device_id: string;
+  pause_in_companion_game: boolean;
+  provider: Exclude<SttProviderName, 'disabled'>;
+  bailian: {
+    api_key_configured: boolean;
+    api_key: string;
+    clear_api_key: boolean;
+    region: string;
+    detected_region: string;
+    model: string;
+    hotwords_enabled: boolean;
+  };
+  soniox: {
+    api_key_configured: boolean;
+    api_key: string;
+    clear_api_key: boolean;
+    model: string;
+    proxy_url: string;
+  };
+  local_offline: {
+    base_url: string;
+    endpoint: string;
+    model: string;
+    language: string;
+  };
+}
+
+export interface SttSettingsView extends SttSettingsData {
+  ok?: boolean;
+  error?: string;
+}
+
+export interface SttTestResult {
+  ok: boolean;
+  provider: string;
+  detected_region: string;
+  latency_ms: number;
+  detail: string;
+  error?: string;
+}
+
+export type SttPttCommand = 'start' | 'stop' | 'toggle';
 
 export interface AudioSettingsView {
   ok: boolean;
@@ -510,6 +567,16 @@ export interface KurisuDesktopBridge {
   getAudioSettings: () => Promise<AudioSettingsView>;
   saveAudioSettings: (payload: AudioSettingsSavePayload) => Promise<AudioSettingsView>;
   testAudioSettings: (payload: AudioTestPayload) => Promise<AudioTestResult>;
+  /** Fetch, save, or probe Phase 5 STT settings via /api/settings/stt* */
+  getSttSettings: () => Promise<SttSettingsView>;
+  saveSttSettings: (payload: Partial<SttSettingsData>) => Promise<SttSettingsView>;
+  testSttSettings: (payload?: Partial<SttSettingsData>) => Promise<SttTestResult>;
+  /** Trigger PTT start/stop/toggle from inputWindow mic button or hotkey */
+  sendSttPttCommand: (command: SttPttCommand) => void;
+  /** Subscribe on mainWindow for PTT commands dispatched from global hotkey or inputWindow */
+  onSttPttCommand: (cb: (command: SttPttCommand) => void) => () => void;
+  /** Quick switch STT mode (off / auto / ptt) */
+  setSttQuickMode: (mode: SttQuickMode) => void;
   /** Fetch, mutate, or export long-term memories (Facts / Episodes / Profile) via local core backend */
   getMemories: (query?: string) => Promise<MemoryListView>;
   mutateMemory: (payload: MemoryMutatePayload) => Promise<MemoryListView>;
@@ -583,6 +650,11 @@ export const IPC_CHANNELS = {
   GET_AUDIO_SETTINGS: 'kurisu:get-audio-settings',
   SAVE_AUDIO_SETTINGS: 'kurisu:save-audio-settings',
   TEST_AUDIO_SETTINGS: 'kurisu:test-audio-settings',
+  GET_STT_SETTINGS: 'kurisu:get-stt-settings',
+  SAVE_STT_SETTINGS: 'kurisu:save-stt-settings',
+  TEST_STT_SETTINGS: 'kurisu:test-stt-settings',
+  STT_PTT_COMMAND: 'kurisu:stt-ptt-command',
+  SET_STT_QUICK_MODE: 'kurisu:set-stt-quick-mode',
   GET_MEMORIES: 'kurisu:get-memories',
   MUTATE_MEMORY: 'kurisu:mutate-memory',
   EXPORT_MEMORIES: 'kurisu:export-memories',

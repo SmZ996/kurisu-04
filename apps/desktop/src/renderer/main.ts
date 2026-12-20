@@ -16,10 +16,14 @@ import {
 import { shouldEmitProactiveScreenToggle } from '../shared/perceptionState';
 import { KurisuModelController } from './live2d/modelController';
 import { StreamingVoicePlayer } from './audio/voicePlayer';
+import { MicCaptureEngine } from './audio/micCapture';
+import { NearFieldVoiceDetector } from './audio/pcmResampler';
+import { AudioWsClient } from './net/audioWsClient';
 import { KurisuWsClient } from './net/wsClient';
 import { BubbleOverlay } from './ui/bubbleOverlay';
 import { ConfirmBar } from './ui/confirmBar';
 import { MockDebugPanel } from './ui/mockPanel';
+import { SttCapsule } from './ui/sttCapsule';
 
 declare global {
   interface Window {
@@ -64,6 +68,7 @@ async function bootstrap(): Promise<void> {
   const desktop = window.kurisuDesktop;
   const controller = new KurisuModelController(canvas);
   const bubble = new BubbleOverlay(overlayLayer);
+  const sttCapsule = new SttCapsule(overlayLayer);
 
   let desktopState: DesktopStateSnapshot = desktop
     ? await desktop.getState()
@@ -77,6 +82,12 @@ async function bootstrap(): Promise<void> {
         bubbleOnlyMute: true,
         ttsMode: 'bubble_only',
         showBubbleWithVoice: true,
+        sttEnabled: false,
+        sttMode: 'auto',
+        sttProvider: 'bailian',
+        sttPttHotkey: 'Alt+V',
+        sttMicDeviceId: '',
+        sttPauseInCompanionGame: true,
         mockPanelVisible: true,
         inputVisible: false,
         hibernated: false,
@@ -105,9 +116,209 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  let currentTurnEpoch = 0;
+  let pttActive = false;
+  let duckRestoreTimer: number | null = null;
+  const nearFieldDetector = new NearFieldVoiceDetector(0.045, 180);
+
+  function clearSoftDuck(): void {
+    if (duckRestoreTimer !== null) {
+      clearTimeout(duckRestoreTimer);
+      duckRestoreTimer = null;
+    }
+    voicePlayer.setDucking(false);
+  }
+
+  function triggerSoftDuck(): void {
+    if (!voicePlayer.isPlaying()) return;
+    voicePlayer.setDucking(true);
+    if (duckRestoreTimer !== null) {
+      clearTimeout(duckRestoreTimer);
+    }
+    duckRestoreTimer = window.setTimeout(() => {
+      duckRestoreTimer = null;
+      voicePlayer.setDucking(false);
+    }, 1200);
+  }
+
+  const audioWs = new AudioWsClient({
+    onStatus: (msg) => {
+      if (msg.state === 'listening') {
+        if (pttActive) {
+          sttCapsule.showListening('松手发送 · 倾听中…');
+        }
+      } else if (msg.state === 'recognizing') {
+        sttCapsule.showListening('识别中…');
+      } else if (msg.state === 'error') {
+        pttActive = false;
+        if (desktopState.sttMode === 'ptt' && micCapture.isActive()) {
+          micCapture.stop();
+        }
+        sttCapsule.showNotice(msg.detail || '语音识别连接异常');
+      } else if (msg.state === 'disabled') {
+        if (pttActive) {
+          pttActive = false;
+          micCapture.stop();
+          sttCapsule.showNotice(msg.detail || '请先在设置或托盘中开启语音听写');
+        } else {
+          sttCapsule.hide();
+        }
+      } else if (msg.state === 'idle') {
+        if (!pttActive) {
+          // If capsule isn't displaying a fresh final transcript fade-out, hide listening indicator
+          if (msg.detail === '已结束按键倾听') {
+            sttCapsule.hide();
+          }
+        }
+      }
+    },
+    onTranscript: (msg) => {
+      if (msg.text.trim()) {
+        // Keep ducking alive while backend is confirming spoken words
+        if (voicePlayer.isDucked()) {
+          triggerSoftDuck();
+        }
+      }
+      sttCapsule.showTranscript(msg.text, msg.is_final);
+    },
+    onInterrupt: (msg) => {
+      if (msg.turn_epoch > currentTurnEpoch) {
+        currentTurnEpoch = msg.turn_epoch;
+      }
+      if (msg.action === 'duck') {
+        triggerSoftDuck();
+      } else if (msg.action === 'restore') {
+        clearSoftDuck();
+      } else if (msg.action === 'abort') {
+        clearSoftDuck();
+        nearFieldDetector.reset();
+        voicePlayer.interrupt();
+        controller.setMouthOpenY(0, false);
+      }
+    }
+  });
+
+  const micCapture = new MicCaptureEngine({
+    onFrame: (frame) => {
+      audioWs.sendPcmChunk(frame.buffer);
+      if (desktopState.sttMode === 'auto' && voicePlayer.isPlaying()) {
+        if (nearFieldDetector.feed(frame.rms, 100)) {
+          triggerSoftDuck();
+        }
+      } else {
+        nearFieldDetector.reset();
+      }
+    },
+    onError: (err) => {
+      pttActive = false;
+      sttCapsule.showNotice(`麦克风未就绪：${err.message}`);
+    }
+  });
+
+  function syncSttCaptureLifecycle(): void {
+    if (isSmokeMode) return;
+    const shouldPauseForCompanion =
+      desktopState.companionMode && desktopState.sttPauseInCompanionGame;
+
+    if (!desktopState.sttEnabled || desktopState.hibernated) {
+      pttActive = false;
+      clearSoftDuck();
+      nearFieldDetector.reset();
+      if (micCapture.isActive()) {
+        micCapture.stop();
+        audioWs.sendSessionStop();
+      }
+      sttCapsule.hide();
+      return;
+    }
+
+    audioWs.connect();
+
+    if (desktopState.sttMode === 'auto') {
+      pttActive = false;
+      if (shouldPauseForCompanion) {
+        if (micCapture.isActive()) {
+          micCapture.stop();
+          audioWs.sendSessionStop();
+        }
+        sttCapsule.hide();
+        return;
+      }
+      if (
+        !micCapture.isActive() ||
+        micCapture.getActiveDeviceId() !== desktopState.sttMicDeviceId
+      ) {
+        void micCapture.start(desktopState.sttMicDeviceId).then((started) => {
+          if (started) {
+            audioWs.sendSessionStart('auto');
+          }
+        });
+      }
+    } else {
+      // PTT mode: NEVER hold microphone open when PTT is not actively pressed
+      if (!pttActive && micCapture.isActive()) {
+        micCapture.stop();
+        audioWs.sendSessionStop();
+      }
+    }
+  }
+
+  function handleSttPttCommand(command: 'start' | 'stop' | 'toggle'): void {
+    if (isSmokeMode || desktopState.hibernated) return;
+    const wantStart = command === 'toggle' ? !pttActive : command === 'start';
+
+    if (wantStart) {
+      if (pttActive) return;
+      pttActive = true;
+      clearSoftDuck();
+      nearFieldDetector.reset();
+      // Immediate local barge-in stop on PTT hold
+      voicePlayer.interrupt();
+      controller.setMouthOpenY(0, false);
+      audioWs.connect();
+      sttCapsule.showListening('松手发送 · 倾听中…');
+      if (micCapture.isActive()) {
+        // Switching temporarily from continuous auto stream into explicit PTT hold
+        audioWs.sendSessionStart('ptt');
+      } else {
+        void micCapture.start(desktopState.sttMicDeviceId).then((started) => {
+          if (started && pttActive) {
+            audioWs.sendSessionStart('ptt');
+          } else if (!started) {
+            pttActive = false;
+          }
+        });
+      }
+    } else {
+      if (!pttActive) return;
+      pttActive = false;
+      // Immediately flush trailing audio, release microphone hardware, and finalize PTT utterance!
+      micCapture.flushAndStop();
+      audioWs.sendPttEnd();
+      sttCapsule.showNotice('正在发送…', 1500);
+      // Only resume continuous capture if user's configured mode is `auto`
+      if (desktopState.sttEnabled && desktopState.sttMode === 'auto') {
+        setTimeout(() => {
+          if (!pttActive) syncSttCaptureLifecycle();
+        }, 450);
+      }
+    }
+  }
+
   const voicePlayer = new StreamingVoicePlayer({
     onPlaybackStateChange: (playing) => {
       bubble.setHoldVisible(playing && desktopState.showBubbleWithVoice);
+      if (!playing) {
+        clearSoftDuck();
+        nearFieldDetector.reset();
+      }
+    },
+    onPlaybackTelemetry: (snapshot) => {
+      audioWs.sendPlaybackState({
+        playing: snapshot.playing,
+        active_utterance_id: snapshot.activeUtteranceId,
+        spoken_utterance_ids: snapshot.spokenUtteranceIds
+      });
     },
     onChunkPresent: (chunk) => {
       presentPerformChunk({
@@ -402,6 +613,7 @@ async function bootstrap(): Promise<void> {
         // fire right as sentence 2 starts speaking (never jumping ahead of sentence 1's voice!).
         voicePlayer.enqueue({
           utteranceId: p.utterance_id,
+          chunkId: msg.id,
           audioB64: p.audio_b64!,
           audioMime: p.audio_mime ?? null,
           mouthEnvelope: p.mouth_envelope ?? null,
@@ -415,6 +627,7 @@ async function bootstrap(): Promise<void> {
         // or mid-turn fallback sentence): append as a 0-audio FIFO step so text order stays exact!
         voicePlayer.enqueue({
           utteranceId: p.utterance_id,
+          chunkId: msg.id,
           textChunk: p.text_chunk,
           expression: p.expression,
           motion: p.motion,
@@ -486,6 +699,8 @@ async function bootstrap(): Promise<void> {
       updateClickThrough(true);
     }
 
+    syncSttCaptureLifecycle();
+
     // Only emit system.toggle to backend when change originated from local user action (Tray / MockPanel).
     // CRITICAL: compare prevTtsMode !== next.ttsMode (not bubbleOnlyMute!) so fish_audio <-> gpt_sovits always notifies backend.
     if (next.lastChangeOrigin === 'user') {
@@ -510,6 +725,7 @@ async function bootstrap(): Promise<void> {
   if (desktop) {
     desktop.onStateChange((next) => applyDesktopState(next));
     desktop.onConfirmShortcutTriggered((choice) => confirmBar.resolveFromShortcut(choice));
+    desktop.onSttPttCommand((cmd) => handleSttPttCommand(cmd));
     desktop.onResetView(() => {
       controller.resetCamera();
     });
@@ -901,6 +1117,8 @@ async function bootstrap(): Promise<void> {
     }, 450);
   } else {
     wsClient.connect();
+    audioWs.connect();
+    syncSttCaptureLifecycle();
   }
 }
 

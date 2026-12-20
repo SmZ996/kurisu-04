@@ -458,7 +458,7 @@
                   min="1"
                   max="30"
                   step="0.5"
-                  value="6.0"
+                  value="12.0"
                   class="field-input"
                 />
               </label>
@@ -668,33 +668,227 @@
             </div>
           </section>
 
-          <!-- 3. STT 语音输入玩家独立开关（预留） -->
+          <!-- 3. STT 语音输入（外放抗干扰全双工 / 按键说话） -->
           <section class="panel-section">
             <div class="section-head">
-              <span class="section-title">语音输入（STT · 用麦克风直接和红莉栖说话）</span>
-              <span class="reserved-pill">玩家可选 · 后续版本接入</span>
+              <span class="section-title">语音听写与开口打断（STT · 外放抗干扰全双工）</span>
+              <button id="btn-test-stt" type="button" class="connect-btn">
+                测试语音识别连通性
+              </button>
             </div>
 
             <div class="switch-card">
               <label class="switch-row">
                 <input id="stt-enabled" type="checkbox" />
                 <div class="switch-copy">
-                  <span class="switch-title">开启玩家语音输入（默认关闭，永不后台常驻监听麦克风）</span>
-                  <span id="stt-reserved-notice" class="switch-desc">
-                    当前版本此项为预留开关，后台零麦克风占用；你可以先行保存开关与首选服务商，后续版本接入「按住说话」后自动按此配置生效。
+                  <span class="switch-title">开启语音听写（默认关闭，关闭时零麦克风权限与占用）</span>
+                  <span id="stt-status-hint" class="switch-desc">
+                    同进程启用浏览器级回声消除（AEC3），音箱外放红莉栖语音时不易自激；你开口打断时她会立刻停嘴倾听。
                   </span>
                 </div>
               </label>
             </div>
 
-            <label class="field">
-              <span class="field-label">首选语音识别服务商（预留项）</span>
-              <select id="stt-provider-select" class="field-select">
-                <option value="openai_compatible">OpenAI 语音转写兼容接口（Whisper / 硅基流动 SenseVoice 等）</option>
-                <option value="bailian">阿里云百炼实时语音识别（DashScope）</option>
-                <option value="soniox">Soniox 多语种识别（中英日混说）</option>
-              </select>
-            </label>
+            <div class="form-grid">
+              <div class="two-col-equal">
+                <label class="field">
+                  <span class="field-label">拾音模式</span>
+                  <select id="stt-mode-select" class="field-select">
+                    <option value="auto">自动识别（外放抗干扰全双工）</option>
+                    <option value="ptt">按键说话（PTT · 按住收音，松手即发即关麦）</option>
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span class="field-label">语音识别引擎</span>
+                  <select id="stt-provider-select" class="field-select">
+                    <option value="bailian">阿里云百炼实时识别（DashScope）</option>
+                    <option value="soniox">Soniox 低延迟流式识别（中日英混合）</option>
+                    <option value="local_offline">本地离线识别服务（SenseVoice / Faster-Whisper）</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="two-col-equal">
+                <div class="field">
+                  <div class="field-label-row">
+                    <span class="field-label">麦克风设备</span>
+                    <button id="btn-refresh-mics" type="button" class="preset-chip">刷新设备</button>
+                  </div>
+                  <select id="stt-mic-select" class="field-select">
+                    <option value="">系统默认麦克风</option>
+                  </select>
+                </div>
+
+                <label class="field">
+                  <span class="field-label">按键说话快捷键（按住说话，松手即发即关麦）</span>
+                  <input
+                    id="stt-ptt-hotkey"
+                    type="text"
+                    class="field-input"
+                    value="Alt+V"
+                    placeholder="例如：Alt+V"
+                    spellcheck="false"
+                  />
+                </label>
+              </div>
+
+              <label class="check-row">
+                <input id="stt-pause-companion" type="checkbox" checked />
+                <span>进入全屏游戏陪玩模式时自动暂停常驻自动听写（保留按键说话）</span>
+              </label>
+            </div>
+
+            <!-- 3A. 阿里云百炼参数卡片 -->
+            <div id="stt-panel-bailian" class="secondary-grid">
+              <div class="field">
+                <div class="field-label-row">
+                  <span class="field-label">阿里云百炼 API Key</span>
+                  <span id="stt-bailian-key-hint" class="key-saved-hint"></span>
+                </div>
+                <div class="input-with-btn">
+                  <input
+                    id="stt-bailian-key"
+                    type="password"
+                    class="field-input"
+                    placeholder="粘贴 DashScope API Key（已保存时留空即沿用原密钥）"
+                    spellcheck="false"
+                  />
+                  <button id="btn-toggle-bailian-key" type="button" class="ghost-btn">显示</button>
+                  <button id="btn-clear-bailian-key" type="button" class="ghost-btn-sm">清空密钥</button>
+                </div>
+              </div>
+
+              <div class="two-col-equal">
+                <label class="field">
+                  <span class="field-label">接入地域（自动优先北京，失败回退新加坡）</span>
+                  <select id="stt-bailian-region" class="field-select">
+                    <option value="auto">自动探测（北京 / 新加坡）</option>
+                    <option value="beijing">中国北京 (beijing)</option>
+                    <option value="singapore">新加坡 (singapore)</option>
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span class="field-label">识别模型（默认含近讲抗咳嗽与热词）</span>
+                  <input
+                    id="stt-bailian-model"
+                    type="text"
+                    class="field-input"
+                    value="qwen-audio-3.1-asr-flash-streaming"
+                    placeholder="qwen-audio-3.1-asr-flash-streaming"
+                    spellcheck="false"
+                  />
+                </label>
+              </div>
+
+              <div class="field-label-row">
+                <label class="check-row">
+                  <input id="stt-bailian-hotwords" type="checkbox" checked />
+                  <span>启用牧濑红莉栖 / 克里斯蒂娜 / Amadeus 专属热词</span>
+                </label>
+                <span id="stt-bailian-region-hint" class="key-saved-hint"></span>
+              </div>
+            </div>
+
+            <!-- 3B. Soniox 参数卡片 -->
+            <div id="stt-panel-soniox" class="secondary-grid hidden">
+              <div class="field">
+                <div class="field-label-row">
+                  <span class="field-label">Soniox API Key</span>
+                  <span id="stt-soniox-key-hint" class="key-saved-hint"></span>
+                </div>
+                <div class="input-with-btn">
+                  <input
+                    id="stt-soniox-key"
+                    type="password"
+                    class="field-input"
+                    placeholder="粘贴 Soniox API Key（已保存时留空即沿用原密钥）"
+                    spellcheck="false"
+                  />
+                  <button id="btn-toggle-soniox-key" type="button" class="ghost-btn">显示</button>
+                  <button id="btn-clear-soniox-key" type="button" class="ghost-btn-sm">清空密钥</button>
+                </div>
+              </div>
+
+              <div class="two-col-equal">
+                <label class="field">
+                  <span class="field-label">流式模型</span>
+                  <input
+                    id="stt-soniox-model"
+                    type="text"
+                    class="field-input"
+                    value="stt-rt-v6"
+                    placeholder="stt-rt-v6"
+                    spellcheck="false"
+                  />
+                </label>
+
+                <label class="field">
+                  <span class="field-label">独立本地代理地址（选填）</span>
+                  <input
+                    id="stt-soniox-proxy"
+                    type="text"
+                    class="field-input"
+                    placeholder="例如：http://127.0.0.1:7897"
+                    spellcheck="false"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <!-- 3C. 本地离线识别服务参数卡片 -->
+            <div id="stt-panel-local" class="secondary-grid hidden">
+              <div class="two-col-equal">
+                <label class="field">
+                  <span class="field-label">本地服务地址</span>
+                  <input
+                    id="stt-local-base-url"
+                    type="text"
+                    class="field-input"
+                    value="http://127.0.0.1:9890"
+                    placeholder="http://127.0.0.1:9890"
+                    spellcheck="false"
+                  />
+                </label>
+
+                <label class="field">
+                  <span class="field-label">转写接口路径</span>
+                  <input
+                    id="stt-local-endpoint"
+                    type="text"
+                    class="field-input"
+                    value="/v1/audio/transcriptions"
+                    placeholder="/v1/audio/transcriptions"
+                    spellcheck="false"
+                  />
+                </label>
+              </div>
+
+              <div class="two-col-equal">
+                <label class="field">
+                  <span class="field-label">模型名称</span>
+                  <input
+                    id="stt-local-model"
+                    type="text"
+                    class="field-input"
+                    value="sensevoice-small"
+                    placeholder="sensevoice-small"
+                    spellcheck="false"
+                  />
+                </label>
+
+                <label class="field">
+                  <span class="field-label">识别语言</span>
+                  <select id="stt-local-lang" class="field-select">
+                    <option value="auto">自动识别 (auto)</option>
+                    <option value="zh">中文 (zh)</option>
+                    <option value="ja">日语 (ja)</option>
+                    <option value="en">英语 (en)</option>
+                  </select>
+                </label>
+              </div>
+            </div>
           </section>
         </div>
 

@@ -220,9 +220,36 @@ sovits_weights_path = ""
 [tts.gpt_sovits.emotion_refs]
 
 [stt]
-# Player-selectable toggle (reserved in Phase 3-4: never opens microphone until STT module is activated)
+# Full-duplex anti-echo STT (v2.0 Phase 5: Chromium AEC3 capture happens in Electron)
 enabled = false
-provider = "disabled"
+# Allowed: "auto" (hands-free anti-echo) | "ptt" (push-to-talk)
+mode = "auto"
+ptt_hotkey = "Alt+V"
+mic_device_id = ""
+pause_in_companion_game = true
+# Allowed: "bailian" | "soniox" | "local_offline" | "disabled"
+provider = "bailian"
+
+[stt.bailian]
+api_key_env = "DASHSCOPE_API_KEY"
+api_key = ""
+# Allowed: "auto" (probe beijing then singapore) | "beijing" | "singapore"
+region = "auto"
+detected_region = ""
+model = "qwen-audio-3.1-asr-flash-streaming"
+hotwords_enabled = true
+
+[stt.soniox]
+api_key_env = "SONIOX_API_KEY"
+api_key = ""
+model = "stt-rt-v6"
+proxy_url = ""
+
+[stt.local_offline]
+base_url = "http://127.0.0.1:9890"
+endpoint = "/v1/audio/transcriptions"
+model = "sensevoice-small"
+language = "auto"
 
 [perception]
 proactive_screen_enabled = false

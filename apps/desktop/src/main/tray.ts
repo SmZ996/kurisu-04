@@ -5,7 +5,8 @@ import type {
   BackendStatus,
   BanterFrequency,
   DesktopStateSnapshot,
-  SettingsTabName
+  SettingsTabName,
+  SttQuickMode
 } from '../shared/ipc';
 import type { FpsOption, TtsMode } from '../shared/protocol';
 
@@ -17,6 +18,7 @@ export interface TrayCallbacks {
   onToggleProactiveScreen: () => void;
   onSetBanterFrequency: (freq: BanterFrequency) => void;
   onSetTtsMode: (mode: TtsMode) => void;
+  onSetSttQuickMode: (mode: SttQuickMode) => void;
   onToggleMockPanel: () => void;
   onResetView: () => void;
   onMoveToCorner: () => void;
@@ -47,6 +49,11 @@ function formatBanterFrequencyShort(freq: BanterFrequency): string {
     default:
       return '标准自然';
   }
+}
+
+function formatSttStatusShort(state: DesktopStateSnapshot): string {
+  if (!state.sttEnabled) return '关闭';
+  return state.sttMode === 'ptt' ? '按键说话' : '自动识别';
 }
 
 function formatBackendStatusLabel(status: BackendStatus): string {
@@ -247,6 +254,34 @@ export class KurisuTrayManager {
           { type: 'separator' },
           {
             label: '配置语音参数与开关…',
+            click: () => this.callbacks.onOpenSettings('audio')
+          }
+        ]
+      },
+      {
+        label: `语音听写 (STT · 当前 ${formatSttStatusShort(state)})`,
+        submenu: [
+          {
+            label: '关闭（零麦克风占用）',
+            type: 'radio',
+            checked: !state.sttEnabled,
+            click: () => this.callbacks.onSetSttQuickMode('off')
+          },
+          {
+            label: '自动识别（外放抗干扰）',
+            type: 'radio',
+            checked: state.sttEnabled && state.sttMode === 'auto',
+            click: () => this.callbacks.onSetSttQuickMode('auto')
+          },
+          {
+            label: `按键说话（${state.sttPttHotkey || 'Alt+V'}）`,
+            type: 'radio',
+            checked: state.sttEnabled && state.sttMode === 'ptt',
+            click: () => this.callbacks.onSetSttQuickMode('ptt')
+          },
+          { type: 'separator' },
+          {
+            label: '配置语音识别引擎与麦克风…',
             click: () => this.callbacks.onOpenSettings('audio')
           }
         ]

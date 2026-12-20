@@ -10,6 +10,8 @@
 
 export interface VoiceChunkInput {
   utteranceId: string;
+  /** Per-sentence WS frame ID (`msg.id`) for surgical sentence-level spoken memory truncation on interrupt. */
+  chunkId?: string;
   /** Raw Base64 audio payload; omit or pass '' for a silent FIFO presentation step (e.g. terminal frame or mid-turn fallback). */
   audioB64?: string;
   audioMime?: string | null;
@@ -180,12 +182,24 @@ export class VoiceQueueController {
   }
 }
 
+export interface PlaybackTelemetrySnapshot {
+  playing: boolean;
+  activeUtteranceId: string | null;
+  spokenUtteranceIds: string[];
+}
+
 export interface StreamingVoicePlayerOptions {
   onPlaybackStateChange?: (playing: boolean, utteranceId: string | null) => void;
+  /** Fired whenever playback starts a spoken sentence or returns to idle so /ws/audio stays synced. */
+  onPlaybackTelemetry?: (snapshot: PlaybackTelemetrySnapshot) => void;
   /** Fired in strict FIFO order right as each chunk starts playing (or falls back cleanly) so expression/motion/subtitle never jump ahead of speech. */
   onChunkPresent?: (chunk: VoiceChunkInput) => void;
   onDecodeError?: (utteranceId: string, err: unknown) => void;
 }
+
+const DUCK_GAIN_VALUE = 0.22;
+const NORMAL_GAIN_VALUE = 1.0;
+const DUCK_RAMP_SECONDS = 0.06;
 
 export class StreamingVoicePlayer {
   private readonly queueCtrl = new VoiceQueueController();
@@ -194,6 +208,7 @@ export class StreamingVoicePlayer {
 
   private audioCtx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
+  private masterGain: GainNode | null = null;
   private timeDomainBuf: Float32Array<ArrayBuffer> | null = null;
   private activeSource: AudioBufferSourceNode | null = null;
 
@@ -203,6 +218,9 @@ export class StreamingVoicePlayer {
   private processing = false;
   private generation = 0;
   private playing = false;
+  private ducked = false;
+  private readonly spokenUtteranceIds: string[] = [];
+  private trackedTurnUtteranceId: string | null = null;
 
   constructor(options: StreamingVoicePlayerOptions = {}) {
     this.options = options;
@@ -221,6 +239,50 @@ export class StreamingVoicePlayer {
 
   getActiveUtteranceId(): string | null {
     return this.queueCtrl.currentUtteranceId;
+  }
+
+  getSpokenUtteranceIds(): string[] {
+    return [...this.spokenUtteranceIds];
+  }
+
+  isDucked(): boolean {
+    return this.ducked;
+  }
+
+  getCurrentGainTarget(): number {
+    return this.ducked ? DUCK_GAIN_VALUE : NORMAL_GAIN_VALUE;
+  }
+
+  /**
+   * Smoothly ducks or restores master speaker volume (0.22 <-> 1.0 over 60ms)
+   * without affecting AnalyserNode lip-sync amplitude.
+   */
+  setDucking(active: boolean): void {
+    const next = Boolean(active);
+    if (this.ducked === next) return;
+    this.ducked = next;
+    if (this.masterGain && this.audioCtx) {
+      const target = next ? DUCK_GAIN_VALUE : NORMAL_GAIN_VALUE;
+      const now = this.audioCtx.currentTime;
+      try {
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+        this.masterGain.gain.linearRampToValueAtTime(target, now + DUCK_RAMP_SECONDS);
+      } catch {
+        this.masterGain.gain.value = target;
+      }
+    }
+  }
+
+  /**
+   * Records that an utterance/sentence chunk has actually started audible playback and emits telemetry.
+   */
+  recordSpokenUtterance(spokenId: string, activeUtteranceId?: string): void {
+    if (!spokenId) return;
+    if (!this.spokenUtteranceIds.includes(spokenId)) {
+      this.spokenUtteranceIds.push(spokenId);
+    }
+    this.emitTelemetry(true, activeUtteranceId ?? spokenId);
   }
 
   /**
@@ -244,6 +306,12 @@ export class StreamingVoicePlayer {
       return;
     }
     const { interrupted } = this.queueCtrl.enqueue(chunk);
+    if (interrupted || this.trackedTurnUtteranceId !== chunk.utteranceId) {
+      if (this.trackedTurnUtteranceId !== chunk.utteranceId) {
+        this.spokenUtteranceIds.length = 0;
+        this.trackedTurnUtteranceId = chunk.utteranceId;
+      }
+    }
     if (interrupted) {
       this.stopCurrentSourceOnly();
       this.smoother.reset();
@@ -257,12 +325,21 @@ export class StreamingVoicePlayer {
    * Immediately halts current playback, drops all queued chunks, and closes the mouth to 0.0.
    */
   interrupt(): void {
+    const spokenSnapshot = [...this.spokenUtteranceIds];
     this.generation += 1;
     this.queueCtrl.clear();
     this.stopCurrentSourceOnly();
     this.smoother.reset();
     this.processing = false;
+    this.setDucking(false);
+    this.trackedTurnUtteranceId = null;
+    this.spokenUtteranceIds.length = 0;
     this.setPlaying(false, null);
+    this.options.onPlaybackTelemetry?.({
+      playing: false,
+      activeUtteranceId: null,
+      spokenUtteranceIds: spokenSnapshot
+    });
   }
 
   /**
@@ -308,7 +385,10 @@ export class StreamingVoicePlayer {
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 1024;
       this.analyser.smoothingTimeConstant = 0.2;
-      this.analyser.connect(this.audioCtx.destination);
+      this.masterGain = this.audioCtx.createGain();
+      this.masterGain.gain.value = this.ducked ? DUCK_GAIN_VALUE : NORMAL_GAIN_VALUE;
+      this.analyser.connect(this.masterGain);
+      this.masterGain.connect(this.audioCtx.destination);
       this.timeDomainBuf = new Float32Array(this.analyser.fftSize);
     }
     return this.audioCtx;
@@ -331,6 +411,14 @@ export class StreamingVoicePlayer {
     }
     this.activeChunk = null;
     this.activeDurationSec = 0;
+  }
+
+  private emitTelemetry(playing: boolean, activeUtteranceId: string | null): void {
+    this.options.onPlaybackTelemetry?.({
+      playing,
+      activeUtteranceId,
+      spokenUtteranceIds: [...this.spokenUtteranceIds]
+    });
   }
 
   private setPlaying(nextPlaying: boolean, utteranceId: string | null): void {
@@ -357,7 +445,9 @@ export class StreamingVoicePlayer {
         this.processing = false;
         this.activeChunk = null;
         this.activeDurationSec = 0;
+        this.setDucking(false);
         this.setPlaying(false, null);
+        this.emitTelemetry(false, null);
         // Check if a new chunk arrived right as we finished
         if (this.queueCtrl.pendingCount > 0) {
           void this.drainQueue();
@@ -458,6 +548,7 @@ export class StreamingVoicePlayer {
       source.onended = finish;
       try {
         source.start(0);
+        this.recordSpokenUtterance(chunk.chunkId || chunk.utteranceId, chunk.utteranceId);
       } catch (err) {
         this.options.onDecodeError?.(chunk.utteranceId, err);
         finish();
@@ -471,6 +562,7 @@ export class StreamingVoicePlayer {
       void this.audioCtx.close().catch(() => undefined);
       this.audioCtx = null;
       this.analyser = null;
+      this.masterGain = null;
       this.timeDomainBuf = null;
     }
   }

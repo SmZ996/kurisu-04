@@ -232,6 +232,13 @@ body,
   border-color: rgba(229, 115, 104, 0.55);
 }
 
+.mic-btn.recording {
+  background: rgba(229, 115, 104, 0.34);
+  border-color: rgba(229, 115, 104, 0.88);
+  color: #ffffff;
+  font-weight: 600;
+}
+
 .status-hint {
   font-size: 11px;
   color: #ffb8b0;

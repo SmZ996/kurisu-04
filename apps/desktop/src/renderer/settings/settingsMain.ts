@@ -1,5 +1,6 @@
 import './settings.css';
 import { MemoryTabController } from './memoryTab';
+import { SttPanelController } from './sttPanel';
 import type {
   AudioSettingsSavePayload,
   AudioSettingsView,
@@ -143,11 +144,15 @@ const gsvSovitsWeights = document.getElementById('gsv-sovits-weights') as HTMLIn
 
 const sttEnabledCheckbox = document.getElementById('stt-enabled') as HTMLInputElement;
 const sttProviderSelect = document.getElementById('stt-provider-select') as HTMLSelectElement;
-const sttReservedNotice = document.getElementById('stt-reserved-notice') as HTMLSpanElement;
 
 let pendingClearFishKey = false;
 
 const memoryTab = new MemoryTabController({
+  desktop,
+  setFeedback
+});
+
+const sttPanel = new SttPanelController({
   desktop,
   setFeedback
 });
@@ -180,9 +185,12 @@ function switchTab(nextTab: SettingsTabName): void {
         : '刷新记忆列表';
   setFeedback('');
   if (isAudio && desktop) {
-    void desktop.getAudioSettings().then((view) => {
-      if (view && view.ok) renderAudioView(view);
-    });
+    void Promise.all([desktop.getAudioSettings(), desktop.getSttSettings()]).then(
+      ([audioView, sttView]) => {
+        if (audioView && audioView.ok) renderAudioView(audioView);
+        if (sttView) sttPanel.renderView(sttView);
+      }
+    );
   } else if (isMemory && desktop) {
     void memoryTab.refresh(true);
   }
@@ -787,9 +795,6 @@ function renderAudioView(view: AudioSettingsView): void {
   if (stt.provider && stt.provider !== 'disabled') {
     sttProviderSelect.value = stt.provider;
   }
-  if (stt.reserved_notice) {
-    sttReservedNotice.textContent = stt.reserved_notice;
-  }
 
   syncAudioEngineVisibility();
 }
@@ -954,16 +959,24 @@ saveBtn.addEventListener('click', async () => {
       }
     } else if (activeTab === 'audio') {
       setFeedback('正在保存语音与听觉设置并同步桌面托盘…');
+      // Sequential save prevents concurrent read-modify-write collisions on config/settings.toml
       const view = await desktop.saveAudioSettings(collectAudioSavePayload());
-      if (view.ok) {
+      const sttView = await desktop.saveSttSettings(sttPanel.collectPayload());
+      if (view.ok && sttView.ok !== false) {
         renderAudioView(view);
+        sttPanel.renderView(sttView);
         const modeDesc = view.tts.enabled
-          ? `语音朗读已开启（${view.tts.mode === 'gpt_sovits' ? 'GPT-SoVITS' : 'Fish Audio'}）`
-          : '语音朗读已关闭（纯气泡字幕）';
-        const sttDesc = view.stt.enabled ? '语音输入偏好：开启' : '语音输入偏好：关闭';
+          ? `语音朗读：${view.tts.mode === 'gpt_sovits' ? 'GPT-SoVITS' : 'Fish Audio'}`
+          : '语音朗读：纯气泡';
+        const sttDesc = sttView.enabled
+          ? `语音听写：${sttView.mode === 'ptt' ? '按键说话' : '自动识别'}`
+          : '语音听写：关闭';
         setFeedback(`已生效！${modeDesc} · ${sttDesc}`, 'ok');
       } else {
-        setFeedback(view.error || '保存语音与听觉设置失败', 'err');
+        setFeedback(
+          view.error || sttView.error || '保存语音与听觉设置失败',
+          'err'
+        );
       }
     } else if (activeTab === 'memory') {
       setFeedback('正在刷新记忆列表…');
@@ -1011,15 +1024,17 @@ async function init(): Promise<void> {
     switchTab(tab);
   });
 
-  const [personaView, llmView, audioView, memoryView] = await Promise.all([
+  const [personaView, llmView, audioView, sttView, memoryView] = await Promise.all([
     desktop.getPersonaSettings(),
     desktop.getLlmSettings(),
     desktop.getAudioSettings(),
+    desktop.getSttSettings(),
     desktop.getMemories()
   ]);
   renderPersonaView(personaView);
   renderLlmView(llmView);
   renderAudioView(audioView);
+  sttPanel.renderView(sttView);
   memoryTab.renderView(memoryView);
 
   if (llmView.ok && llmView.primary.base_url && llmView.primary.has_api_key) {

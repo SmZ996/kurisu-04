@@ -225,4 +225,87 @@ flowchart LR
      - 弹出不抢焦点询问气泡，注册临时全局快捷键（如 `F8` 选是 / `F9` 选否，选完即刻注销释放快捷键避免占用游戏键位！也可鼠标轻点后立即归还窗口焦点）。
      - **选「是（陪玩模式）」**：前端自动把红莉栖移至预设边缘安全角落并切入防误触穿透态；后端切入“游戏陪玩看屏提示词”（Gemini 识别战况/剧情给出简短同伴反应），同时若 `bge-m3` 在跑 GPU 可按策略切 CPU 模式、可选提示或自动切轻量语音以让出显存。
      - **选「否（安静暂退模式）」**：红莉栖礼貌应答后窗口淡出隐藏，**完全停止 WebGL 渲染循环与后台截屏**（0 GPU 占用）；后台仅保留进程存活轮询——一旦检测到该游戏/专注程序退出，或用户按下全局唤出快捷键/点托盘，立即恢复窗口并自然打招呼衔接。
-- **阶段 4 终验门（完整系统真机验收）**：打开一款无边框全屏游戏（或模拟全屏专注程序），实测：① 不抢游戏焦点自然询问；② 按快捷键选“是”能正常浮于游戏上方一起看屏吐槽；③ 选“否”彻底隐藏停渲染，关掉游戏后自动回到桌面打招呼。
+- **阶段 4 终验门（完整系统真机验收）**：打开一款无边框全屏游戏（或模拟全屏专注程序），实测：① 不抢游戏焦点自然询问；② 按快捷键选“是”能正常浮于游戏上方一起看屏吐槽；③ 选“否”彻底隐藏停渲染，关掉游戏后自动回到桌面打招呼。（**已于 `v1.0.0` 全票通过并封板归档**）
+
+---
+
+## 3. `v2.0` 扩展阶段执行清单与工单边界（Phase 5 ~ Phase 7）
+
+> **版本基线与洁净室红线**：基于 `v1.0.0`（Tag `v1.0.0`）演进；对标参考 `Shiny Colors` 与 `Code-Amadeus` 时**严禁复制任何 GPL/AGPL 源码或提示词**；外部编程 CLI 与 MCP 扩展明确不纳入 `v2.0`。
+
+### Phase 5：外放抗干扰全双工听觉与开口打断系统（STT）
+
+> **阶段目标**：在音箱外放场景下实现“红莉栖外放说话不自激、玩家一开口她立刻停嘴倾听（且咳嗽/敲键盘不误断）”，同时支持按键说话（PTT）与自动识别双模式，接入阿里云百炼、Soniox 与本地离线识别接口。
+
+#### `WP-5.1` 后端 `/ws/audio` 实时听觉网关 + 百炼/Soniox/本地三引擎 + `TurnTaking & turn_epoch` 打断状态机
+- **推荐分配**：**氦基米（Gemini Helium）**（可与氖基米 `WP-5.2` **完全并行**）
+- **审核验收**：**碳基米（Gemini 4 Carbon）**
+- **允许写入路径**：`services/core/app/stt/**`、`services/core/app/router/**`、`services/core/app/tts/**`、`services/core/app/config.py`、`services/core/app/settings_manager.py`、`services/core/app/server.py`、`config/settings.example.toml`、`services/core/pyproject.toml`（仅在确需轻量纯 Python/预编译依赖如 `websockets` 时修改，严禁引入 `PyAudio` 等重编译 C++ 音频包）、`services/core/tests/**`、`NEXT.md`
+- **具体任务**：
+  1. **三引擎可插拔 `STTProvider` 实装（`services/core/app/stt/`）**：
+     - `BailianRealtimeSTTProvider`：对接阿里云百炼 DashScope 实时语音识别 WebSocket（`16kHz s16le mono PCM`，`100ms` 分包，`vad_model="near_meeting_16k"` 近讲抗噪过滤咳嗽，`language_hints=["zh", "ja"]`，空闲 1s 发送静音包防 23s 超时断连，内置牧濑红莉栖/克里斯蒂娜/Amadeus 热词表，支持 `region="auto"` 先北京后新加坡自动探活并缓存地域）；
+     - `SonioxRealtimeSTTProvider`：对接 Soniox WebSocket 流式逐词识别与端点判定，支持独立 `proxy_url` 与中日英混合上下文提示；
+     - `LocalOfflineSTTProvider`：标准本地离线识别适配器，默认按段（PTT 松手或本地静默切段后内存封装 WAV）请求本机离线服务 `POST {base_url}{endpoint}`（兼容 OpenAI `/v1/audio/transcriptions` 表单协议，可无缝对接本地 `SenseVoiceSmall` / `Faster-Whisper` 推理端）。
+  2. **`/ws/audio` 双向音频控制网关 + 外放语义回声守卫（Semantic Echo Guard）**：
+     - 接收二进制 `16kHz PCM` 帧与 JSON 控制帧（`audio.session_start` / `audio.ptt_end` / `audio.session_stop` / `audio.playback_state`）；
+     - 当 `playback_state.playing == true` 时，对收到的转写片段与红莉栖当前及最近 4 秒内播报的台词（日文原声与中文字幕）做归一化字符/音节重合比对，过滤极端外放残余回声。
+  3. **`TurnTaking` 补充/打断状态机与 `turn_epoch` 代数戳止损**：
+     - 维护全局递增整数 `turn_epoch`：每次打断或新发起 `user.chat`（当红莉栖正在说话时打字发送同样立即打断！）即 `turn_epoch += 1`，立即取消在途 LLM 生成流与 Fish Audio / GPT-SoVITS 合成队列，向 `/ws/audio` 下发 `stt.interrupt(turn_epoch, action="abort")`；
+     - 区分**「未开口前补充」**（`spoken_utterance_ids` 为空时用户继续说话，丢弃未出声草稿并将新话拼入同轮重答）与**「已开口后打断」**（仅将前端上报已实际开播的 `spoken_utterance_ids` 对应文本截断记入 `ShortTermBuffer` 短期记忆，绝不把未念出的后半段写入记忆！）。
+  4. **配置持久化与探活接口**：新增 `GET / POST /api/settings/stt`（密钥脱敏返回 `api_key_configured`、热重载当前引擎）与 `POST /api/settings/stt/test`（百炼自动探活地域并返回延迟、Soniox/本地接口握手校验）；全屏陪玩 `companion_game` 下支持按 `pause_in_companion_game` 自动暂停 `auto` 常驻收音（保留 `ptt` 按键说话）。
+- **过门验收证据**：单测覆盖百炼/Soniox/本地离线 Mock 流式转写、北京/新加坡地域自动回退探测、外放台词语义回声拦截、未出声补充 vs 已出声打断记忆精准截断、`turn_epoch` 递增后在途 TTS 旧任务零漏发。
+
+#### `WP-5.2` 前端 Electron `Chromium AEC3` 拾音管线 + 双模交互（自动/PTT）+ `turn_epoch` 瞬时停嘴 + Tab 3 设置面板
+- **推荐分配**：**氖基米（Gemini 4 Neon）**（可与氦基米 `WP-5.1` **完全并行**）
+- **审核验收**：**碳基米（Gemini 4 Carbon）**
+- **允许写入路径**：`apps/desktop/**`、`NEXT.md`（**严禁改动 `win32MouseBridge.ts` 核心点击/拖拽逻辑与 `mainWindow` 的 `focusable: false`**）
+- **具体任务**：
+  1. **同进程 `Chromium AEC3` 麦克风采集与 `16kHz PCM` 流（`src/renderer/audio/`）**：
+     - 仅在玩家开启 STT（`auto` 常驻或 `ptt` 按下期间）才调用 `getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } })`（默认关闭时零麦克风权限/占用）；支持指定麦克风 `deviceId` 与拔出自动回退默认麦；
+     - 使用 WebAudio `AudioWorklet`（及兼容性回退）重采样为 `16000 Hz, 16-bit little-endian mono PCM`，每 `100ms (3200 bytes)` 经 `ws://127.0.0.1:18765/ws/audio` 发送二进制帧。
+  2. **双段式瞬时打断与已播台词精确回执（`voicePlayer.ts` & `renderer/main.ts`）**：
+     - `StreamingVoicePlayer` 在每句语音真正开播和播完时通过 `/ws/audio` 同步 `audio.playback_state`（含 `playing`、`active_utterance_id`、`spoken_utterance_ids`）；
+     - 支持 `setDucking(active)` 音量软闪避（本地 AEC 后检测到近讲人声持续 >180ms 或收到后端 `duck` 时平滑压低至 `0.22`，收到 `restore` 或静默超时无字词时平滑恢复 `1.0`）；收到 `stt.interrupt(action="abort")` 或按下 PTT 键瞬间执行 `voicePlayer.interrupt()` 清空 WebAudio 缓冲与待播队列，并记录最新 `turnEpoch`。
+  3. **按键说话（PTT）与不抢焦点听写微标**：
+     - 支持可配置全局 PTT 快捷键（如默认 `Alt+V` 切换/长按，及 `inputWindow` 内按住说话麦克风按钮）；
+     - 主窗人物旁/气泡下方新增极简不抢焦点听觉胶囊微标（显示 `倾听中…` 及实时流式识别字词预览，空闲自动隐去）。
+  4. **激活设置中心 Tab 3「语音与听觉」下半区 STT 面板 + 托盘快捷菜单**：
+     - 支持 STT 总开关、`按键说话 (PTT) / 自动识别 (外放抗干扰)` 模式切换、麦克风设备下拉选择、PTT 快捷键设置、游戏陪玩自动暂停常驻听写开关，以及 **阿里云百炼 / Soniox / 本地离线接口** 三套参数卡片与「测试语音识别连通性」按钮；托盘同步新增「语音听写：关闭 / 按键说话 / 自动识别」快捷菜单。
+- **过门验收证据**：`npm run typecheck` 0 错、`npm run build`、`vitest` 单测（覆盖 `16kHz s16le` 编码分包、`turn_epoch` 打断与 `spoken_utterance_ids` 追踪、软闪避音量恢复、Tab 3 STT 表单读写）、`npm run smoke` 全绿。
+
+#### `WP-5.3` Phase 5 全双工外放抗干扰联调与桌面真机验收门
+- **推荐分配**：**碳基米（Gemini 4 Carbon）**（联调审核）+ **驾驶员外放真机终验**
+- **验收标准**：音箱外放状态下，红莉栖持续说长句日语时不自我触发；驾驶员中途正常开口说话，红莉栖在半秒内干净停嘴倾听并回答新问题，且打开 Tab 4/短期记忆核查被打断那句话只记录了已说出口的前半段；按键说话与自动识别切换无误。
+
+---
+
+### Phase 6：异步实用助理内核 + 联网/文档速读（①）+ 本地文件/剪贴板/系统小助手（②）
+
+#### `WP-6.1` 后端异步任务执行器（`BackgroundTaskRunner`）+ 联网搜索/网页文档速读 + 剪贴板/受控文件与系统工具集
+- **推荐分配**：**氦基米（Gemini Helium）**
+- **审核验收**：**碳基米（Gemini 4 Carbon）**（重点审查路径越界防护与写操作 100% 必经 `[F8/F9]` 确认门）
+- **允许写入路径**：`services/core/app/tools/**`、`services/core/app/router/**`、`services/core/app/storage/**`（或 `app/notebook/**` 持久化产物存储）、`services/core/app/config.py`、`services/core/app/settings_manager.py`、`services/core/app/server.py`、`config/settings.example.toml`、`services/core/tests/**`、`NEXT.md`
+- **具体任务**：
+  1. **前台陪聊与后台办事解耦**：新增 `BackgroundTaskRunner`，耗时工具（联网多源检索、长文档速读、目录归档整理）转为后台异步任务并持久化保存 `Artifact`（标题、Markdown 正文、来源路径/URL、时间戳）；红莉栖先简短口头接单，后台跑完后主动播报核心结论（执行期间前台 `user.chat` / 语音闲聊完全不阻塞）。
+  2. **实用工具包 ①（联网查资料与网页/本地文档速读）**：支持联网关键词搜索（免 Key DuckDuckGo/Bing HTML 轻量检索兜底 + 可选 Tavily / 博查 API Key）、指定 URL 网页正文抓取清洗、本地文档（`PDF / Markdown / TXT / JSON / Log`）分页提取并经 `Slot A` 浓缩要点。
+  3. **实用工具包 ②（剪贴板/文件整理与系统状态小助手）**：读取剪贴板文本做翻译/润色/总结、查询本机 CPU/内存/磁盘/显卡状态、扫描指定文件夹生成分类归档方案、在工作笔记目录生成 Markdown 文件。
+  4. **写操作 `[F8/F9]` 无焦点审批护栏**：只读工具直接执行；凡涉及写入文件、移动/重命名归档文件或运行受限只读诊断命令，必须生成动作预览摘要并通过 `assistant.confirm_prompt` 等待用户 `[F8] 批准执行 / [F9] 驳回`（严禁任何 `rm / del` 永久删除操作，仅允许移动至归档子目录）。
+
+#### `WP-6.2` 前端多行工具审批预览适配 + 后台任务轻提示角标 + 工具安全设置项
+- **推荐分配**：**氖基米（Gemini 4 Neon）**（可与 `WP-6.1` 并行）→ **碳基米 + 驾驶员验收**
+- **允许写入路径**：`apps/desktop/**`、`NEXT.md`
+- **具体任务**：扩展 `ConfirmBar` 优雅展示工具操作多行预览摘要（不抢焦点、不溢出屏幕）；在气泡旁增加轻量后台任务运行态微标（如 `资料检索中…`）；在设置中心补充联网搜索引擎配置与允许写入的默认笔记输出目录设置。
+
+---
+
+### Phase 7：「Amadeus 实验笔记与对话历史」轻量毛玻璃抽屉（③）
+
+#### `WP-7.1` 后端实验笔记（Artifacts）、对话历史回溯与任务待办聚合 API
+- **推荐分配**：**氦基米（Gemini Helium）**（可与 `WP-7.2` 并行）
+- **允许写入路径**：`services/core/app/**`、`services/core/tests/**`、`NEXT.md`
+- **具体任务**：提供 `/api/notebook/artifacts`（实验简报/文档速读/归档报告的查询、全文检索、编辑、删除与本地 `.md` 导出）、`/api/notebook/history`（近期文字与语音对话流水查询，标注是否被中途打断）、`/api/notebook/tasks`（后台任务实时状态 + 番茄钟剩余时间 + 待办清单直接勾选完成/新增/删除）。
+
+#### `WP-7.2` 前端「Amadeus 实验笔记」独立毛玻璃抽屉子窗 + `v2.0` 全栈终验封板
+- **推荐分配**：**氖基米（Gemini 4 Neon）**（可与 `WP-7.1` 并行）→ **碳基米 + 驾驶员 `v2.0` 终验**
+- **允许写入路径**：`apps/desktop/**`、`NEXT.md`
+- **具体任务**：创建按需滑出的无边框毛玻璃侧边抽屉子窗 `notebookWindow`（快捷键 `Ctrl+Alt+N` / 托盘「Amadeus 实验笔记…」/ 点击气泡新产物角标打开；主窗严保 `focusable: false`，子窗接入 `clean_frameless_gdi` 零白条清零），实现 **① 实验产物页（Markdown 干净渲染 + 一键复制 + 导出 `.md`）**、**② 近期对话回溯页**、**③ 任务与待办日程看板**。

@@ -6,8 +6,10 @@ import asyncio
 import json
 import os
 import re
+import threading
 import time
 import tomllib
+import uuid
 from typing import Any
 from urllib.parse import urlparse
 
@@ -33,6 +35,31 @@ SLOT_NAMES = (
     "tool_planner",
     "memory_archivist",
 )
+
+_SETTINGS_WRITE_LOCK = threading.RLock()
+_SETTINGS_HEADER_COMMENT = (
+    "# Kurisu 04 · 本地私有运行配置 (受 .gitignore 保护，不会提交至 Git)\n"
+    "# 可随时通过系统托盘「Kurisu 04 · 助手设置中心」界面可视化修改并立即热生效。"
+)
+
+
+def _persist_toml_atomically(config: RuntimeConfigStore, current: dict[str, Any]) -> None:
+    """Thread-safe atomic TOML write with unique temp suffix to prevent Windows `os.replace` races."""
+    toml_text = dump_toml_document(current, header_comment=_SETTINGS_HEADER_COMMENT)
+    config.user_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = config.user_path.with_name(
+        f"{config.user_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    )
+    try:
+        tmp_path.write_text(toml_text, encoding="utf-8")
+        os.replace(tmp_path, config.user_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+    config.reload()
 
 # Supplemental Gemini preview/tier aliases that Vertex / Gemini gateways accept even when
 # upstream `/models` omits unlisted preview tags (only merged after `/models` auth succeeds on a Gemini endpoint).
@@ -534,12 +561,13 @@ def get_audio_settings_view(
 
 def save_audio_settings(config: RuntimeConfigStore, body: dict[str, Any]) -> None:
     """Persist player TTS & STT toggles and provider settings to `config/settings.toml` and hot-reload."""
-    current = config.raw()
-    render_sec = current.setdefault("render", {})
-    tts_sec = current.setdefault("tts", {})
-    fish_cur = tts_sec.setdefault("fish_audio", {})
-    gsv_cur = tts_sec.setdefault("gpt_sovits", {})
-    stt_cur = current.setdefault("stt", {})
+    with _SETTINGS_WRITE_LOCK:
+        current = config.raw()
+        render_sec = current.setdefault("render", {})
+        tts_sec = current.setdefault("tts", {})
+        fish_cur = tts_sec.setdefault("fish_audio", {})
+        gsv_cur = tts_sec.setdefault("gpt_sovits", {})
+        stt_cur = current.setdefault("stt", {})
 
     tts_in = body.get("tts")
     if isinstance(tts_in, dict):
@@ -638,16 +666,8 @@ def save_audio_settings(config: RuntimeConfigStore, body: dict[str, Any]) -> Non
             stt_provider if stt_provider else "disabled"
         )
 
-    header = (
-        "# Kurisu 04 · 本地私有运行配置 (受 .gitignore 保护，不会提交至 Git)\n"
-        "# 可随时通过系统托盘「Kurisu 04 · 助手设置中心」界面可视化修改并立即热生效。"
-    )
-    toml_text = dump_toml_document(current, header_comment=header)
-    config.user_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = config.user_path.with_suffix(".toml.tmp")
-    tmp_path.write_text(toml_text, encoding="utf-8")
-    os.replace(tmp_path, config.user_path)
-    config.reload()
+    with _SETTINGS_WRITE_LOCK:
+        _persist_toml_atomically(config, current)
 
 
 async def probe_audio_tts(
@@ -897,14 +917,420 @@ def save_perception_settings(config: RuntimeConfigStore, body: dict[str, Any]) -
         body.get("max_unanswered_proactive_wakes", 0)
     )
 
-    header = (
-        "# Kurisu 04 · 本地私有运行配置 (受 .gitignore 保护，不会提交至 Git)\n"
-        "# 可随时通过系统托盘「Kurisu 04 · 助手设置中心」界面可视化修改并立即热生效。"
-    )
-    toml_text = dump_toml_document(current, header_comment=header)
-    config.user_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = config.user_path.with_suffix(".toml.tmp")
-    tmp_path.write_text(toml_text, encoding="utf-8")
-    os.replace(tmp_path, config.user_path)
-    config.reload()
+    with _SETTINGS_WRITE_LOCK:
+        _persist_toml_atomically(config, current)
     return get_perception_settings_view(config)
+
+
+# ---------------------------------------------------------------------------
+# v2.0 Phase 5: Full-duplex STT Settings & Connectivity Probe
+# ---------------------------------------------------------------------------
+
+STT_PROVIDERS = ("bailian", "soniox", "local_offline", "disabled")
+STT_MODES = ("auto", "ptt")
+BAILIAN_REGIONS = ("auto", "beijing", "singapore")
+_BAILIAN_REGION_ALIASES = {
+    "auto": "auto",
+    "beijing": "beijing",
+    "cn-beijing": "beijing",
+    "singapore": "singapore",
+    "ap-southeast-1": "singapore",
+    "intl": "singapore",
+}
+
+
+def get_stt_settings_view(config: RuntimeConfigStore) -> dict[str, Any]:
+    """Return exact masked STT settings snapshot (never exposes raw API keys)."""
+    from app.stt.providers import DEFAULT_BAILIAN_STT_MODEL, DEFAULT_SONIOX_STT_MODEL
+
+    stt_cfg = config.get_stt_config()
+    b_cfg = stt_cfg.get("bailian") or {}
+    s_cfg = stt_cfg.get("soniox") or {}
+    l_cfg = stt_cfg.get("local_offline") or {}
+
+    mode = str(stt_cfg.get("mode") or "auto").strip().lower()
+    if mode not in STT_MODES:
+        mode = "auto"
+    provider = str(stt_cfg.get("provider") or "bailian").strip().lower()
+    if provider not in STT_PROVIDERS:
+        provider = "bailian"
+    raw_reg = str(b_cfg.get("region") or "auto").strip().lower()
+    region = _BAILIAN_REGION_ALIASES.get(raw_reg, "auto")
+
+    return {
+        "enabled": bool(stt_cfg.get("enabled", False)),
+        "mode": mode,
+        "ptt_hotkey": str(stt_cfg.get("ptt_hotkey") or "Alt+V").strip() or "Alt+V",
+        "mic_device_id": str(stt_cfg.get("mic_device_id") or "").strip(),
+        "pause_in_companion_game": bool(stt_cfg.get("pause_in_companion_game", True)),
+        "provider": provider,
+        "bailian": {
+            "api_key_configured": bool(config.resolve_stt_api_key("bailian")),
+            "region": region,
+            "detected_region": str(b_cfg.get("detected_region") or "").strip(),
+            "model": str(b_cfg.get("model") or DEFAULT_BAILIAN_STT_MODEL).strip() or DEFAULT_BAILIAN_STT_MODEL,
+            "hotwords_enabled": bool(b_cfg.get("hotwords_enabled", True)),
+        },
+        "soniox": {
+            "api_key_configured": bool(config.resolve_stt_api_key("soniox")),
+            "model": str(s_cfg.get("model") or DEFAULT_SONIOX_STT_MODEL).strip() or DEFAULT_SONIOX_STT_MODEL,
+            "proxy_url": str(s_cfg.get("proxy_url") or "").strip(),
+        },
+        "local_offline": {
+            "base_url": str(l_cfg.get("base_url") or "http://127.0.0.1:9890").strip(),
+            "endpoint": str(l_cfg.get("endpoint") or "/v1/audio/transcriptions").strip(),
+            "model": str(l_cfg.get("model") or "sensevoice-small").strip(),
+            "language": str(l_cfg.get("language") or "auto").strip(),
+        },
+    }
+
+
+def save_stt_settings(config: RuntimeConfigStore, body: dict[str, Any]) -> dict[str, Any]:
+    """Atomically persist `[stt]` & engine subtables to `config/settings.toml` and reload."""
+    from app.stt.providers import DEFAULT_BAILIAN_STT_MODEL, DEFAULT_SONIOX_STT_MODEL
+
+    with _SETTINGS_WRITE_LOCK:
+        current = config.raw()
+        stt_cur = current.setdefault("stt", {})
+
+        if "enabled" in body:
+            stt_cur["enabled"] = bool(body["enabled"])
+        if "mode" in body:
+            mode = str(body["mode"] or "auto").strip().lower()
+            if mode not in STT_MODES:
+                raise ValueError(f"Unsupported STT mode: {mode!r}")
+            stt_cur["mode"] = mode
+        if "ptt_hotkey" in body:
+            stt_cur["ptt_hotkey"] = str(body["ptt_hotkey"] or "Alt+V").strip() or "Alt+V"
+        if "mic_device_id" in body:
+            stt_cur["mic_device_id"] = str(body["mic_device_id"] or "").strip()
+        if "pause_in_companion_game" in body:
+            stt_cur["pause_in_companion_game"] = bool(body["pause_in_companion_game"])
+        if "provider" in body:
+            prov = str(body["provider"] or "bailian").strip().lower()
+            if prov not in STT_PROVIDERS:
+                raise ValueError(f"Unsupported STT provider: {prov!r}")
+            stt_cur["provider"] = prov
+
+        def _apply_key(section: dict[str, Any], payload: dict[str, Any]) -> None:
+            if bool(payload.get("clear_api_key", False)):
+                section["api_key"] = ""
+            else:
+                typed = str(payload.get("api_key", "") or "").strip()
+                if typed:
+                    section["api_key"] = typed
+                else:
+                    section.setdefault("api_key", "")
+
+        b_in = body.get("bailian")
+        if isinstance(b_in, dict):
+            b_cur = stt_cur.setdefault("bailian", {})
+            b_cur.setdefault("api_key_env", "DASHSCOPE_API_KEY")
+            _apply_key(b_cur, b_in)
+            if "region" in b_in:
+                raw_reg = str(b_in["region"] or "auto").strip().lower()
+                if raw_reg not in _BAILIAN_REGION_ALIASES:
+                    raise ValueError(f"Unsupported Bailian region: {raw_reg!r}")
+                b_cur["region"] = _BAILIAN_REGION_ALIASES[raw_reg]
+            if "detected_region" in b_in:
+                b_cur["detected_region"] = str(b_in["detected_region"] or "").strip()
+            if "model" in b_in:
+                b_cur["model"] = (
+                    str(b_in["model"] or DEFAULT_BAILIAN_STT_MODEL).strip()
+                    or DEFAULT_BAILIAN_STT_MODEL
+                )
+            if "hotwords_enabled" in b_in:
+                b_cur["hotwords_enabled"] = bool(b_in["hotwords_enabled"])
+
+        s_in = body.get("soniox")
+        if isinstance(s_in, dict):
+            from app.stt.providers import DEFAULT_SONIOX_STT_MODEL as _DEF_SONIOX
+
+            s_cur = stt_cur.setdefault("soniox", {})
+            s_cur.setdefault("api_key_env", "SONIOX_API_KEY")
+            _apply_key(s_cur, s_in)
+            if "model" in s_in:
+                s_cur["model"] = str(s_in["model"] or _DEF_SONIOX).strip() or _DEF_SONIOX
+            if "proxy_url" in s_in:
+                s_cur["proxy_url"] = str(s_in["proxy_url"] or "").strip()
+
+        l_in = body.get("local_offline")
+        if isinstance(l_in, dict):
+            l_cur = stt_cur.setdefault("local_offline", {})
+            if "base_url" in l_in:
+                l_cur["base_url"] = str(l_in["base_url"] or "http://127.0.0.1:9890").strip()
+            if "endpoint" in l_in:
+                ep = str(l_in["endpoint"] or "/v1/audio/transcriptions").strip()
+                l_cur["endpoint"] = ep if ep.startswith("/") else f"/{ep}"
+            if "model" in l_in:
+                l_cur["model"] = str(l_in["model"] or "sensevoice-small").strip()
+            if "language" in l_in:
+                l_cur["language"] = str(l_in["language"] or "auto").strip()
+
+        _persist_toml_atomically(config, current)
+        return get_stt_settings_view(config)
+
+
+async def probe_stt_endpoint(
+    config: RuntimeConfigStore,
+    body: dict[str, Any],
+    *,
+    ws_connector=None,
+    http_client: httpx.AsyncClient | None = None,
+) -> dict[str, Any]:
+    """Connectivity probe for Bailian (auto region + run-task validation), Soniox, or Local Offline STT."""
+    from app.stt.providers import (
+        BAILIAN_WS_ENDPOINTS,
+        DEFAULT_BAILIAN_STT_MODEL,
+        SONIOX_WS_ENDPOINT,
+        build_bailian_parameters,
+        normalize_bailian_region,
+    )
+
+    provider = str(body.get("provider") or config.get_stt_config().get("provider") or "bailian").strip().lower()
+    t0 = time.perf_counter()
+
+    if provider == "bailian":
+        b_in = body.get("bailian") if isinstance(body.get("bailian"), dict) else {}
+        saved_b = config.get_stt_config().get("bailian") or {}
+        api_key = str(b_in.get("api_key", "") or "").strip() or config.resolve_stt_api_key("bailian")
+        if not api_key:
+            return {
+                "ok": False,
+                "provider": "bailian",
+                "detected_region": "",
+                "latency_ms": 0.0,
+                "detail": "请先填写阿里云百炼 DashScope API Key",
+            }
+        region_cfg = normalize_bailian_region(
+            str(b_in.get("region") or saved_b.get("region") or "auto")
+        )
+        model = (
+            str(b_in.get("model") or saved_b.get("model") or DEFAULT_BAILIAN_STT_MODEL).strip()
+            or DEFAULT_BAILIAN_STT_MODEL
+        )
+        hotwords_enabled = bool(
+            b_in.get("hotwords_enabled", saved_b.get("hotwords_enabled", True))
+        )
+        regions = [region_cfg] if region_cfg in BAILIAN_WS_ENDPOINTS else ["beijing", "singapore"]
+
+        async def _connect(url: str, headers: dict[str, str]):
+            if ws_connector is not None:
+                return await ws_connector(url, headers=headers)
+            import websockets
+
+            return await websockets.connect(url, additional_headers=headers, open_timeout=5.0)
+
+        last_err = ""
+        for reg in regions:
+            ws = None
+            try:
+                ws = await _connect(
+                    BAILIAN_WS_ENDPOINTS[reg],
+                    {"Authorization": f"Bearer {api_key}"},
+                )
+                task_id = uuid.uuid4().hex
+                run_task = {
+                    "header": {
+                        "action": "run-task",
+                        "task_id": task_id,
+                        "streaming": "duplex",
+                    },
+                    "payload": {
+                        "task_group": "audio",
+                        "task": "asr",
+                        "function": "recognition",
+                        "model": model,
+                        "parameters": build_bailian_parameters(
+                            model=model,
+                            sample_rate=16000,
+                            hotwords_enabled=hotwords_enabled,
+                        ),
+                        "input": {},
+                    },
+                }
+                await ws.send(json.dumps(run_task, ensure_ascii=False))
+                # Verify actual DashScope `task-started` vs `task-failed` so wrong-region keys auto-fallback!
+                wait_sec = 0.08 if ws_connector is not None else 4.0
+                try:
+                    async with asyncio.timeout(wait_sec):
+                        async for raw in ws:
+                            if isinstance(raw, bytes):
+                                continue
+                            ev_obj = json.loads(raw)
+                            hdr = ev_obj.get("header") or {}
+                            ev_name = str(hdr.get("event") or "")
+                            if ev_name == "task-started":
+                                await ws.send(
+                                    json.dumps(
+                                        {
+                                            "header": {
+                                                "action": "finish-task",
+                                                "task_id": task_id,
+                                                "streaming": "duplex",
+                                            },
+                                            "payload": {"input": {}},
+                                        }
+                                    )
+                                )
+                                break
+                            if ev_name == "task-failed":
+                                code = str(hdr.get("error_code") or "")
+                                msg = str(hdr.get("error_message") or "task-failed")
+                                raise RuntimeError(f"{code}: {msg}".strip(": "))
+                except TimeoutError:
+                    if ws_connector is None:
+                        raise RuntimeError("等待百炼 task-started 响应超时")
+
+                dt_ms = round((time.perf_counter() - t0) * 1000, 1)
+                return {
+                    "ok": True,
+                    "provider": "bailian",
+                    "detected_region": reg,
+                    "latency_ms": dt_ms,
+                    "detail": f"百炼识别任务探活通过（{reg} · {model}，{dt_ms}ms）",
+                }
+            except Exception as exc:
+                last_err = str(exc)
+            finally:
+                if ws is not None:
+                    try:
+                        await ws.close()
+                    except Exception:
+                        pass
+        dt_ms = round((time.perf_counter() - t0) * 1000, 1)
+        return {
+            "ok": False,
+            "provider": "bailian",
+            "detected_region": "",
+            "latency_ms": dt_ms,
+            "detail": f"百炼连接失败：{last_err}",
+        }
+
+    if provider == "soniox":
+        from app.stt.providers import DEFAULT_SONIOX_STT_MODEL
+
+        s_in = body.get("soniox") if isinstance(body.get("soniox"), dict) else {}
+        saved_s = config.get_stt_config().get("soniox") or {}
+        api_key = str(s_in.get("api_key", "") or "").strip() or config.resolve_stt_api_key("soniox")
+        if not api_key:
+            return {
+                "ok": False,
+                "provider": "soniox",
+                "detected_region": "",
+                "latency_ms": 0.0,
+                "detail": "请先填写 Soniox API Key",
+            }
+        model = (
+            str(s_in.get("model") or saved_s.get("model") or DEFAULT_SONIOX_STT_MODEL).strip()
+            or DEFAULT_SONIOX_STT_MODEL
+        )
+        proxy_url = str(
+            s_in.get("proxy_url")
+            or saved_s.get("proxy_url")
+            or ""
+        ).strip()
+        ws = None
+        try:
+            if ws_connector is not None:
+                ws = await ws_connector(SONIOX_WS_ENDPOINT, proxy_url=proxy_url)
+            else:
+                import websockets
+
+                kw: dict[str, Any] = {"open_timeout": 5.0}
+                if proxy_url:
+                    kw["proxy"] = proxy_url
+                ws = await websockets.connect(SONIOX_WS_ENDPOINT, **kw)
+                await ws.send(
+                    json.dumps(
+                        {
+                            "api_key": api_key,
+                            "model": model,
+                            "audio_format": "pcm_s16le",
+                            "sample_rate": 16000,
+                            "num_channels": 1,
+                        }
+                    )
+                )
+                await ws.send("")
+                async with asyncio.timeout(4.0):
+                    async for raw in ws:
+                        if isinstance(raw, bytes):
+                            continue
+                        resp_obj = json.loads(raw)
+                        if resp_obj.get("error_code") or resp_obj.get("error_message"):
+                            err = str(resp_obj.get("error_message") or resp_obj.get("error_code"))
+                            raise RuntimeError(err)
+                        break
+            dt_ms = round((time.perf_counter() - t0) * 1000, 1)
+            return {
+                "ok": True,
+                "provider": "soniox",
+                "detected_region": "global",
+                "latency_ms": dt_ms,
+                "detail": f"Soniox 实时识别验证通过（{model}，{dt_ms}ms）",
+            }
+        except Exception as exc:
+            dt_ms = round((time.perf_counter() - t0) * 1000, 1)
+            return {
+                "ok": False,
+                "provider": "soniox",
+                "detected_region": "",
+                "latency_ms": dt_ms,
+                "detail": f"Soniox 连接失败：{exc}",
+            }
+        finally:
+            if ws is not None:
+                try:
+                    await ws.close()
+                except Exception:
+                    pass
+
+    if provider == "local_offline":
+        saved_l = config.get_stt_config().get("local_offline") or {}
+        l_in = body.get("local_offline") if isinstance(body.get("local_offline"), dict) else {}
+        base_url = str(
+            l_in.get("base_url") or saved_l.get("base_url") or "http://127.0.0.1:9890"
+        ).strip().rstrip("/")
+        probe_url = f"{base_url}/docs"
+        try:
+            if http_client is not None:
+                resp = await http_client.get(probe_url)
+            else:
+                async with httpx.AsyncClient(
+                    timeout=5.0, trust_env=not is_loopback_url(base_url)
+                ) as owned:
+                    resp = await owned.get(probe_url)
+            dt_ms = round((time.perf_counter() - t0) * 1000, 1)
+            if resp.status_code < 500:
+                return {
+                    "ok": True,
+                    "provider": "local_offline",
+                    "detected_region": "local",
+                    "latency_ms": dt_ms,
+                    "detail": f"本地离线 STT 服务已连通（HTTP {resp.status_code}，{dt_ms}ms）",
+                }
+            return {
+                "ok": False,
+                "provider": "local_offline",
+                "detected_region": "",
+                "latency_ms": dt_ms,
+                "detail": f"本地离线 STT 返回异常 HTTP {resp.status_code}",
+            }
+        except Exception as exc:
+            dt_ms = round((time.perf_counter() - t0) * 1000, 1)
+            return {
+                "ok": False,
+                "provider": "local_offline",
+                "detected_region": "",
+                "latency_ms": dt_ms,
+                "detail": f"无法连接本地离线 STT ({base_url})：{exc}",
+            }
+
+    return {
+        "ok": False,
+        "provider": provider,
+        "detected_region": "",
+        "latency_ms": 0.0,
+        "detail": f"不支持的 STT 引擎：{provider}",
+    }
