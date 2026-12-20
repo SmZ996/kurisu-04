@@ -989,3 +989,49 @@ body,
   color: #ffffff;
   font-weight: 600;
 }
+
+/* ==================== Tab 5: Practical Tools & Security ==================== */
+.tools-provider-card {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(10, 12, 18, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.tools-dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.tools-dir-empty {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--amadeus-muted);
+}
+
+.tools-dir-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(12, 15, 22, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.tools-dir-path {
+  font-size: 12.5px;
+  color: var(--amadeus-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}

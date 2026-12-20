@@ -30,7 +30,10 @@ import {
   type SttQuickMode,
   type SttSettingsData,
   type SttSettingsView,
-  type SttTestResult
+  type SttTestResult,
+  type OpenToolsFolderResult,
+  type ToolsSettingsData,
+  type ToolsSettingsView
 } from '../shared/ipc';
 import type { PendingAttachment } from '../shared/attachments';
 import type { ConfirmChoice, FpsOption, TtsMode, WindowAction } from '../shared/protocol';
@@ -320,6 +323,15 @@ const bridge: KurisuDesktopBridge = {
 
   exportMemories: () =>
     ipcRenderer.invoke(IPC_CHANNELS.EXPORT_MEMORIES) as Promise<MemoryExportResult>,
+
+  getToolsSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_TOOLS_SETTINGS) as Promise<ToolsSettingsView>,
+
+  saveToolsSettings: (payload: Partial<ToolsSettingsData>) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SAVE_TOOLS_SETTINGS, payload) as Promise<ToolsSettingsView>,
+
+  openToolsFolder: (dirPath: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.OPEN_TOOLS_FOLDER, dirPath) as Promise<OpenToolsFolderResult>,
 
   reportSmokeStatus: (status) => {
     ipcRenderer.send(IPC_CHANNELS.SMOKE_STATUS, status);

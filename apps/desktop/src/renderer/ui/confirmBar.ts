@@ -12,6 +12,14 @@ export interface ConfirmBarOptions {
   onShortcutsActiveChange: (active: boolean, promptId?: string) => void;
 }
 
+export const TOOL_CONFIRM_PROMPT_PREFIX = 'tool_confirm_';
+export const DEFAULT_REMEMBER_LABEL = '记住该应用的偏好';
+export const TOOL_CONFIRM_REMEMBER_LABEL = '本次运行对该目录免重复确认';
+
+export function isToolConfirmPromptId(promptId: string): boolean {
+  return typeof promptId === 'string' && promptId.startsWith(TOOL_CONFIRM_PROMPT_PREFIX);
+}
+
 export class ConfirmBar {
   private readonly root: HTMLDivElement;
   private readonly appTagEl: HTMLSpanElement;
@@ -19,12 +27,14 @@ export class ConfirmBar {
   private readonly yesBtn: HTMLButtonElement;
   private readonly noBtn: HTMLButtonElement;
   private readonly rememberCheckbox: HTMLInputElement;
+  private readonly rememberLabelEl: HTMLSpanElement;
   private readonly progressFillEl: HTMLDivElement;
 
   private readonly onReply: ConfirmBarOptions['onReply'];
   private readonly onShortcutsActiveChange: ConfirmBarOptions['onShortcutsActiveChange'];
 
   private activePrompt: AssistantConfirmPromptMessage['payload'] | null = null;
+  private toolConfirmMode = false;
   private countdownTimer: number | null = null;
   private expiresAt = 0;
 
@@ -64,10 +74,10 @@ export class ConfirmBar {
     footer.className = 'kurisu-confirm-remember';
     this.rememberCheckbox = document.createElement('input');
     this.rememberCheckbox.type = 'checkbox';
-    const rememberSpan = document.createElement('span');
-    rememberSpan.textContent = '记住该应用的偏好';
+    this.rememberLabelEl = document.createElement('span');
+    this.rememberLabelEl.textContent = DEFAULT_REMEMBER_LABEL;
     footer.appendChild(this.rememberCheckbox);
-    footer.appendChild(rememberSpan);
+    footer.appendChild(this.rememberLabelEl);
 
     const progressTrack = document.createElement('div');
     progressTrack.className = 'kurisu-confirm-progress';
@@ -87,6 +97,10 @@ export class ConfirmBar {
     return this.activePrompt !== null;
   }
 
+  isToolConfirmMode(): boolean {
+    return this.toolConfirmMode;
+  }
+
   containsPoint(clientX: number, clientY: number): boolean {
     if (!this.activePrompt) return false;
     const rect = this.root.getBoundingClientRect();
@@ -101,7 +115,16 @@ export class ConfirmBar {
   show(payload: AssistantConfirmPromptMessage['payload']): void {
     this.clearTimer();
     this.activePrompt = payload;
-    this.appTagEl.textContent = payload.app_name;
+    this.toolConfirmMode = isToolConfirmPromptId(payload.prompt_id);
+    if (this.toolConfirmMode) {
+      this.root.classList.add('tool-confirm');
+      this.appTagEl.textContent = payload.app_name || '本地文件安全审批';
+      this.rememberLabelEl.textContent = TOOL_CONFIRM_REMEMBER_LABEL;
+    } else {
+      this.root.classList.remove('tool-confirm');
+      this.appTagEl.textContent = payload.app_name || '桌面检测';
+      this.rememberLabelEl.textContent = DEFAULT_REMEMBER_LABEL;
+    }
     this.textEl.textContent = payload.text;
     this.yesBtn.textContent = payload.yes_label;
     this.noBtn.textContent = payload.no_label;
@@ -140,6 +163,8 @@ export class ConfirmBar {
 
     this.clearTimer();
     this.activePrompt = null;
+    this.toolConfirmMode = false;
+    this.root.classList.remove('tool-confirm');
     this.root.classList.add('hidden');
     this.onShortcutsActiveChange(false, prompt.prompt_id);
     this.onReply(prompt.prompt_id, choice, remember);
@@ -150,6 +175,8 @@ export class ConfirmBar {
     const promptId = this.activePrompt.prompt_id;
     this.clearTimer();
     this.activePrompt = null;
+    this.toolConfirmMode = false;
+    this.root.classList.remove('tool-confirm');
     this.root.classList.add('hidden');
     this.onShortcutsActiveChange(false, promptId);
   }

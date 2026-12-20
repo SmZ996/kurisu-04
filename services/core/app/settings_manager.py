@@ -1334,3 +1334,76 @@ async def probe_stt_endpoint(
         "latency_ms": 0.0,
         "detail": f"不支持的 STT 引擎：{provider}",
     }
+
+
+# ---------------------------------------------------------------------------
+# v2.0 Phase 6: Practical Tools & Controlled Directory Settings
+# ---------------------------------------------------------------------------
+
+SEARCH_PROVIDERS = ("duckduckgo", "tavily", "bocha")
+
+
+def get_tools_settings_view(config: RuntimeConfigStore) -> dict[str, Any]:
+    """Return exact masked `[tools]` snapshot (never exposes Tavily/Bocha API keys)."""
+    t_cfg = config.get_tools_config()
+    provider = str(t_cfg.get("search_provider") or "duckduckgo").strip().lower()
+    if provider not in SEARCH_PROVIDERS:
+        provider = "duckduckgo"
+    raw_dirs = t_cfg.get("allowed_organize_dirs") or []
+    allowed_dirs = [str(d).strip() for d in raw_dirs if str(d).strip()] if isinstance(raw_dirs, list) else []
+    return {
+        "web_search_enabled": bool(t_cfg.get("web_search_enabled", True)),
+        "search_provider": provider,
+        "tavily_api_key_configured": bool(config.resolve_tools_api_key("tavily")),
+        "bocha_api_key_configured": bool(config.resolve_tools_api_key("bocha")),
+        "proxy_url": str(t_cfg.get("proxy_url") or "").strip(),
+        "notes_output_dir": str(t_cfg.get("notes_output_dir") or "data/notes").strip() or "data/notes",
+        "allowed_organize_dirs": allowed_dirs,
+        "require_confirm_for_writes": bool(t_cfg.get("require_confirm_for_writes", True)),
+    }
+
+
+def save_tools_settings(config: RuntimeConfigStore, body: dict[str, Any]) -> dict[str, Any]:
+    """Atomically persist `[tools]` settings to `config/settings.toml` and reload."""
+    with _SETTINGS_WRITE_LOCK:
+        current = config.raw()
+        t_cur = current.setdefault("tools", {})
+
+        if "web_search_enabled" in body:
+            t_cur["web_search_enabled"] = bool(body["web_search_enabled"])
+        if "search_provider" in body:
+            prov = str(body["search_provider"] or "duckduckgo").strip().lower()
+            if prov not in SEARCH_PROVIDERS:
+                raise ValueError(f"Unsupported search_provider: {prov!r}; expected {SEARCH_PROVIDERS}")
+            t_cur["search_provider"] = prov
+        if "proxy_url" in body:
+            t_cur["proxy_url"] = str(body["proxy_url"] or "").strip()
+        if "notes_output_dir" in body:
+            t_cur["notes_output_dir"] = str(body["notes_output_dir"] or "data/notes").strip() or "data/notes"
+        if "allowed_organize_dirs" in body:
+            raw_list = body["allowed_organize_dirs"]
+            if not isinstance(raw_list, list):
+                raise ValueError("`allowed_organize_dirs` must be a list of directory paths")
+            t_cur["allowed_organize_dirs"] = [str(x).strip() for x in raw_list if str(x).strip()]
+        if "require_confirm_for_writes" in body:
+            t_cur["require_confirm_for_writes"] = bool(body["require_confirm_for_writes"])
+
+        t_cur.setdefault("tavily_api_key_env", "TAVILY_API_KEY")
+        t_cur.setdefault("bocha_api_key_env", "BOCHA_API_KEY")
+
+        if bool(body.get("clear_tavily_api_key", False)):
+            t_cur["tavily_api_key"] = ""
+        elif "tavily_api_key" in body:
+            val = str(body.get("tavily_api_key") or "").strip()
+            if val:
+                t_cur["tavily_api_key"] = val
+
+        if bool(body.get("clear_bocha_api_key", False)):
+            t_cur["bocha_api_key"] = ""
+        elif "bocha_api_key" in body:
+            val = str(body.get("bocha_api_key") or "").strip()
+            if val:
+                t_cur["bocha_api_key"] = val
+
+        _persist_toml_atomically(config, current)
+        return get_tools_settings_view(config)

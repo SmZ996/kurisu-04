@@ -19,11 +19,13 @@ import { StreamingVoicePlayer } from './audio/voicePlayer';
 import { MicCaptureEngine } from './audio/micCapture';
 import { NearFieldVoiceDetector } from './audio/pcmResampler';
 import { AudioWsClient } from './net/audioWsClient';
+import { TasksWsClient } from './net/tasksWsClient';
 import { KurisuWsClient } from './net/wsClient';
 import { BubbleOverlay } from './ui/bubbleOverlay';
-import { ConfirmBar } from './ui/confirmBar';
+import { ConfirmBar, isToolConfirmPromptId } from './ui/confirmBar';
 import { MockDebugPanel } from './ui/mockPanel';
 import { SttCapsule } from './ui/sttCapsule';
+import { TaskBadge } from './ui/taskBadge';
 
 declare global {
   interface Window {
@@ -68,7 +70,14 @@ async function bootstrap(): Promise<void> {
   const desktop = window.kurisuDesktop;
   const controller = new KurisuModelController(canvas);
   const bubble = new BubbleOverlay(overlayLayer);
+  const taskBadge = new TaskBadge(overlayLayer);
   const sttCapsule = new SttCapsule(overlayLayer);
+
+  const tasksWs = new TasksWsClient({
+    onSnapshot: (snapshot) => {
+      taskBadge.updateSnapshot(snapshot);
+    }
+  });
 
   let desktopState: DesktopStateSnapshot = desktop
     ? await desktop.getState()
@@ -494,8 +503,9 @@ async function bootstrap(): Promise<void> {
     onReply: (promptId, choice, rememberForApp) => {
       const reply = buildUserConfirmReplyMessage(promptId, choice, rememberForApp);
       const sent = wsClient.send(reply);
-      // Only run local fallback dialogue & window control when backend WS is offline
-      if (!sent) {
+      // Only run local fullscreen game fallback dialogue & window control when backend WS is offline
+      // (never hibernate or move window for tool_confirm_* write-approval prompts!)
+      if (!sent && !isToolConfirmPromptId(promptId)) {
         if (choice === 'yes') {
           controller.setExpression('pleased');
           controller.playMotion('nod');
@@ -832,7 +842,8 @@ async function bootstrap(): Promise<void> {
 
       const overOverlayControl =
         confirmBar.containsPoint(cursor.localX, cursor.localY) ||
-        mockPanel.containsPoint(cursor.localX, cursor.localY);
+        mockPanel.containsPoint(cursor.localX, cursor.localY) ||
+        taskBadge.containsPoint(cursor.localX, cursor.localY);
       const overCharacterOrBubble =
         !overOverlayControl &&
         (bubble.containsPoint(cursor.localX, cursor.localY) ||
@@ -905,7 +916,9 @@ async function bootstrap(): Promise<void> {
 
   window.__kurisuHitTest = (localX: number, localY: number) => {
     const overOverlayControl =
-      confirmBar.containsPoint(localX, localY) || mockPanel.containsPoint(localX, localY);
+      confirmBar.containsPoint(localX, localY) ||
+      mockPanel.containsPoint(localX, localY) ||
+      taskBadge.containsPoint(localX, localY);
     const overCharacterOrBubble =
       !overOverlayControl &&
       (bubble.containsPoint(localX, localY) || controller.isPointOpaque(localX, localY));
@@ -1118,6 +1131,7 @@ async function bootstrap(): Promise<void> {
   } else {
     wsClient.connect();
     audioWs.connect();
+    tasksWs.connect();
     syncSttCaptureLifecycle();
   }
 }

@@ -19,12 +19,19 @@ from app.memory import FourLayerMemoryEngine
 from app.mock_handlers import (
     build_touch_responses,
 )
+from app.notebook import NotebookStore
 from app.perception import PerceptionService
 from app.prompts.kurisu import get_pomodoro_complete_ja, get_pomodoro_complete_reply
 from app.prompts.persona_store import DEFAULT_PERSONA_STORE, PersonaStore
 from app.router import MultiModelRouter
 from app.stt import DisabledSTTProvider, STTManager, STTProvider
-from app.tools import PomodoroManager, TodoStore, build_productivity_tool_registry
+from app.tools import (
+    BackgroundTaskRunner,
+    PomodoroManager,
+    TodoStore,
+    ToolApprovalGate,
+    build_productivity_tool_registry,
+)
 from app.tts import TTSService
 from app.settings_manager import (
     fetch_available_models,
@@ -32,6 +39,7 @@ from app.settings_manager import (
     get_llm_settings_view,
     get_perception_settings_view,
     get_stt_settings_view,
+    get_tools_settings_view,
     probe_audio_tts,
     probe_llm_endpoint,
     probe_stt_endpoint,
@@ -39,6 +47,7 @@ from app.settings_manager import (
     save_llm_settings,
     save_perception_settings,
     save_stt_settings,
+    save_tools_settings,
 )
 from app.protocol import (
     AssistantPerformMessage,
@@ -77,9 +86,14 @@ class GatewayState:
     perception: PerceptionService | None = None
     todos: TodoStore | None = None
     pomodoro: PomodoroManager | None = None
+    notebook: NotebookStore | None = None
+    task_runner: BackgroundTaskRunner | None = None
+    tool_approval: ToolApprovalGate | None = None
     connections: set[WebSocket] = field(default_factory=set)
     assistant_status: str = "idle"
     _last_mode_for_stt: str = "idle"
+    _speech_guard_until: float = 0.0
+    _report_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     invalid_inbound_count: int = 0
     recent_events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=100))
     confirm_replies: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -94,13 +108,27 @@ class GatewayState:
             self._last_mode_for_stt = mapped
             await self.stt_manager.on_assistant_mode_changed(mapped)
 
+    def _bump_speech_guard(self, message: OutboundMessage) -> None:
+        if not isinstance(message, AssistantPerformMessage):
+            return
+        p = message.payload
+        now_m = time.monotonic()
+        if p.mode == "voice" and p.audio_b64:
+            # Estimate audible duration from base64 MP3/WAV payload (~16-24 KB/s encoded)
+            est_sec = max(1.8, min(14.0, len(p.audio_b64) / 26000.0))
+            base = max(now_m, self._speech_guard_until)
+            self._speech_guard_until = base + est_sec
+        elif p.text_chunk.strip():
+            self._speech_guard_until = max(self._speech_guard_until, now_m + 1.2)
+
     async def send_to_client(self, ws: WebSocket, message: OutboundMessage) -> None:
         raw = serialize_outbound(message, validate=True)
         if isinstance(message, AssistantStateMessage):
             self.assistant_status = message.payload.status
             await self._notify_stt_mode_if_needed(message.payload.status)
-        elif isinstance(message, AssistantPerformMessage) and self.stt_manager is not None:
-            if message.payload.text_chunk.strip():
+        elif isinstance(message, AssistantPerformMessage):
+            self._bump_speech_guard(message)
+            if self.stt_manager is not None and message.payload.text_chunk.strip():
                 self.stt_manager.echo_guard.record_assistant_line(
                     message.payload.text_chunk,
                     utterance_id=message.payload.utterance_id,
@@ -113,8 +141,9 @@ class GatewayState:
         if isinstance(message, AssistantStateMessage):
             self.assistant_status = message.payload.status
             await self._notify_stt_mode_if_needed(message.payload.status)
-        elif isinstance(message, AssistantPerformMessage) and self.stt_manager is not None:
-            if message.payload.text_chunk.strip():
+        elif isinstance(message, AssistantPerformMessage):
+            self._bump_speech_guard(message)
+            if self.stt_manager is not None and message.payload.text_chunk.strip():
                 self.stt_manager.echo_guard.record_assistant_line(
                     message.payload.text_chunk,
                     utterance_id=message.payload.utterance_id,
@@ -168,6 +197,9 @@ def create_app(
     perception_service: PerceptionService | None = None,
     todo_store: TodoStore | None = None,
     pomodoro_manager: PomodoroManager | None = None,
+    notebook_store: NotebookStore | None = None,
+    task_runner: BackgroundTaskRunner | None = None,
+    tool_approval: ToolApprovalGate | None = None,
     start_perception_loops: bool = True,
 ) -> FastAPI:
     store = config_store if config_store is not None else RuntimeConfigStore()
@@ -185,11 +217,17 @@ def create_app(
     active_stt: STTProvider = active_stt_manager.provider
     active_todos = todo_store if todo_store is not None else TodoStore()
     active_pomodoro = pomodoro_manager if pomodoro_manager is not None else PomodoroManager()
+    active_notebook = notebook_store if notebook_store is not None else NotebookStore()
+    active_task_runner = task_runner if task_runner is not None else BackgroundTaskRunner(active_notebook)
+    active_tool_approval = tool_approval if tool_approval is not None else ToolApprovalGate(store)
     active_memory: FourLayerMemoryEngine | None = memory_engine
     owns_memory = False
     if active_memory is None and router is None:
         active_memory = FourLayerMemoryEngine(store)
         owns_memory = True
+
+    async def _condense_for_tool(text: str, target_chars: int = 500) -> str:
+        return await active_router.condense_for_tool(text, target_chars)
 
     active_router = (
         router
@@ -201,17 +239,31 @@ def create_app(
                 store,
                 todo_store=active_todos,
                 pomodoro_manager=active_pomodoro,
+                notebook_store=active_notebook,
+                task_runner=active_task_runner,
+                approval_gate=active_tool_approval,
+                condense_fn=_condense_for_tool,
             ),
             persona_store=active_persona,
             tts_service=active_tts,
         )
     )
-    if router is not None and (todo_store is not None or pomodoro_manager is not None):
+    if router is not None and (
+        todo_store is not None
+        or pomodoro_manager is not None
+        or notebook_store is not None
+        or task_runner is not None
+        or tool_approval is not None
+    ):
         active_router.set_tool_registry(
             build_productivity_tool_registry(
                 store,
                 todo_store=active_todos,
                 pomodoro_manager=active_pomodoro,
+                notebook_store=active_notebook,
+                task_runner=active_task_runner,
+                approval_gate=active_tool_approval,
+                condense_fn=_condense_for_tool,
             )
         )
     if active_memory is not None and router is not None and memory_engine is not None:
@@ -237,8 +289,99 @@ def create_app(
         perception=active_perception,
         todos=active_todos,
         pomodoro=active_pomodoro,
+        notebook=active_notebook,
+        task_runner=active_task_runner,
+        tool_approval=active_tool_approval,
     )
     active_perception.set_broadcast(state.broadcast)
+    active_tool_approval.set_broadcast(state.broadcast)
+
+    async def _on_bg_task_finished(rec, result) -> None:
+        if state.perception is not None and state.perception.mode == "hibernated":
+            return
+        raw_summary = result.summary or f"后台任务「{rec.title}」已完成。"
+
+        # 1. Phrase clean spoken summary in parallel while Kurisu may still be speaking her acceptance line!
+        report_text, spoken_ja = await active_router.phrase_bg_task_report(
+            rec.title,
+            raw_summary,
+            tool_name=rec.tool_name,
+            status=result.status,
+        )
+        active_router.record_proactive_turn(f"[后台任务结果：{rec.title}]", report_text)
+
+        def _is_busy_speaking() -> bool:
+            tt = active_stt_manager.turn_taking if active_stt_manager is not None else None
+            tt_busy = bool(
+                tt is not None
+                and (
+                    tt.assistant_playing
+                    or (tt.active is not None and tt.active.task is not None and not tt.active.task.done())
+                )
+            )
+            in_guard = time.monotonic() < state._speech_guard_until
+            return state.assistant_status in ("thinking", "speaking") or tt_busy or in_guard
+
+        # 2. Serialize background announcements & wait until current turn/playback truly finishes
+        #    (NEVER silently drop the report just because Kurisu was mid-sentence!).
+        async with state._report_lock:
+            waited = 0.0
+            while _is_busy_speaking() and waited < 90.0:
+                await asyncio.sleep(0.25)
+                waited += 0.25
+                if state.perception is not None and state.perception.mode == "hibernated":
+                    return
+
+            if state.perception is not None and state.perception.mode == "hibernated":
+                return
+            if not state.connections:
+                return
+
+            expr = "pleased" if result.status == "completed" else ("waiting" if result.status == "cancelled" else "annoyed")
+            motion = "nod" if result.status == "completed" else "tilt"
+            perf_msg = await active_router.emit_single_perform(
+                report_text,
+                spoken_text=spoken_ja,
+                expression=expr,
+                motion=motion,
+                utterance_id=_new_id("task"),
+            )
+
+            # Re-check right after TTS synthesis in case user started a new chat while Fish Audio was synthesizing
+            extra_wait = 0.0
+            while (
+                state.assistant_status in ("thinking", "speaking")
+                or (active_stt_manager is not None and active_stt_manager.turn_taking.assistant_playing)
+            ) and extra_wait < 45.0:
+                await asyncio.sleep(0.25)
+                extra_wait += 0.25
+                if state.perception is not None and state.perception.mode == "hibernated":
+                    return
+
+            if not state.connections:
+                return
+            await state.broadcast(
+                AssistantStateMessage(
+                    id=_new_id("srv"),
+                    ts=round(time.time(), 3),
+                    payload=AssistantStatePayload(status="speaking"),
+                )
+            )
+            await state.broadcast(perf_msg)
+            restore_status = (
+                "companion_game"
+                if state.perception is not None and state.perception.mode == "companion_game"
+                else "idle"
+            )
+            await state.broadcast(
+                AssistantStateMessage(
+                    id=_new_id("srv"),
+                    ts=round(time.time(), 3),
+                    payload=AssistantStatePayload(status=restore_status),
+                )
+            )
+
+    active_task_runner.set_on_task_finished(_on_bg_task_finished)
     active_router.on_voice_line_emitted = lambda zh_text, ja_spoken, utt_id: (
         active_stt_manager.echo_guard.record_assistant_line(
             zh_text,
@@ -349,9 +492,11 @@ def create_app(
         try:
             yield
         finally:
+            await active_task_runner.stop()
             await active_stt_manager.stop()
             await active_pomodoro.stop()
             await active_perception.stop()
+            active_notebook.close()
             if active_memory is not None and owns_memory:
                 await active_memory.stop()
 
@@ -366,6 +511,9 @@ def create_app(
     app.state.perception = active_perception
     app.state.todos = active_todos
     app.state.pomodoro = active_pomodoro
+    app.state.notebook = active_notebook
+    app.state.task_runner = active_task_runner
+    app.state.tool_approval = active_tool_approval
 
     ws_path = store.ws_path
 
@@ -648,6 +796,22 @@ def create_app(
     async def test_stt_settings(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
         return await probe_stt_endpoint(state.config, body)
 
+    @app.get("/api/settings/tools")
+    async def get_tools_settings() -> dict[str, Any]:
+        return get_tools_settings_view(state.config)
+
+    @app.post("/api/settings/tools")
+    async def update_tools_settings(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        try:
+            view = save_tools_settings(state.config, body)
+            return JSONResponse(status_code=200, content=view)
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+
+    @app.get("/api/tasks")
+    async def get_tasks_snapshot() -> dict[str, Any]:
+        return active_task_runner.snapshot_payload()
+
     @app.post("/api/settings/audio/test")
     async def test_audio_settings(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
         result = await probe_audio_tts(state.config, body)
@@ -928,6 +1092,9 @@ def create_app(
                     tt.attach_task(epoch, chat_task)
                 elif isinstance(msg, UserConfirmReplyMessage):
                     state.record_confirm_reply(msg)
+                    if active_tool_approval.resolve_reply(msg):
+                        # Tool write-approval reply: handled exclusively by ToolApprovalGate!
+                        continue
                     if state.perception is not None:
                         state.perception.on_user_interaction()
                         replies = await state.perception.handle_confirm_reply(msg)
@@ -972,6 +1139,27 @@ def create_app(
                 active_stt_manager.connections.discard(websocket)
             if not active_stt_manager.connections:
                 await active_stt_manager.stop()
+
+    @app.websocket("/ws/tasks")
+    async def tasks_websocket_endpoint(websocket: WebSocket) -> None:
+        await websocket.accept()
+        async with active_task_runner._send_lock:
+            active_task_runner.connections.add(websocket)
+            try:
+                await websocket.send_json(active_task_runner.snapshot_payload())
+            except Exception:
+                active_task_runner.connections.discard(websocket)
+                return
+        try:
+            while True:
+                packet = await websocket.receive()
+                if packet.get("type") == "websocket.disconnect":
+                    break
+        except WebSocketDisconnect:
+            pass
+        finally:
+            async with active_task_runner._send_lock:
+                active_task_runner.connections.discard(websocket)
 
     return app
 

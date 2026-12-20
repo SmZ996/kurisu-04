@@ -186,7 +186,35 @@ export interface LlmProbeResult {
   error?: string;
 }
 
-export type SettingsTabName = 'persona' | 'api' | 'audio' | 'memory';
+export type SettingsTabName = 'persona' | 'api' | 'audio' | 'memory' | 'tools';
+
+export type SearchProviderOption = 'duckduckgo' | 'tavily' | 'bocha';
+
+export interface ToolsSettingsData {
+  web_search_enabled: boolean;
+  search_provider: SearchProviderOption;
+  tavily_api_key_configured: boolean;
+  tavily_api_key: string;
+  clear_tavily_api_key: boolean;
+  bocha_api_key_configured: boolean;
+  bocha_api_key: string;
+  clear_bocha_api_key: boolean;
+  proxy_url: string;
+  notes_output_dir: string;
+  allowed_organize_dirs: string[];
+  require_confirm_for_writes: boolean;
+}
+
+export interface ToolsSettingsView extends ToolsSettingsData {
+  ok?: boolean;
+  error?: string;
+}
+
+export interface OpenToolsFolderResult {
+  ok: boolean;
+  path?: string;
+  error?: string;
+}
 
 export type FactTopic = 'project' | 'preference' | 'habit' | 'general';
 
@@ -581,6 +609,11 @@ export interface KurisuDesktopBridge {
   getMemories: (query?: string) => Promise<MemoryListView>;
   mutateMemory: (payload: MemoryMutatePayload) => Promise<MemoryListView>;
   exportMemories: () => Promise<MemoryExportResult>;
+  /** Fetch or save Phase 6 practical tools & security guardrails via /api/settings/tools */
+  getToolsSettings: () => Promise<ToolsSettingsView>;
+  saveToolsSettings: (payload: Partial<ToolsSettingsData>) => Promise<ToolsSettingsView>;
+  /** Open the configured notes output directory (or allowed whitelist folder) in OS File Explorer */
+  openToolsFolder: (dirPath: string) => Promise<OpenToolsFolderResult>;
   /** Report smoke-test status back to main process */
   reportSmokeStatus: (status: {
     ok: boolean;
@@ -658,5 +691,8 @@ export const IPC_CHANNELS = {
   GET_MEMORIES: 'kurisu:get-memories',
   MUTATE_MEMORY: 'kurisu:mutate-memory',
   EXPORT_MEMORIES: 'kurisu:export-memories',
+  GET_TOOLS_SETTINGS: 'kurisu:get-tools-settings',
+  SAVE_TOOLS_SETTINGS: 'kurisu:save-tools-settings',
+  OPEN_TOOLS_FOLDER: 'kurisu:open-tools-folder',
   SMOKE_STATUS: 'kurisu:smoke-status'
 } as const;

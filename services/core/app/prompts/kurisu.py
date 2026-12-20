@@ -111,11 +111,32 @@ def build_fast_condenser_prompt(target_chars: int = 500) -> str:
 def build_tool_planner_prompt(*, memory_context: str = "") -> str:
     """Slot D: Tool Planner prompt (strict, concise tool-calling loop)."""
     parts = [
-        "你是桌面助手的任务规划器。仅在需要时调用提供的本地工具获取事实数据，不要凭空编造时间、配置或待办内容。",
-        "拿到足够信息后简短汇总关键事实即可；若工具连续失败或无法完成，直接如实说明失败原因。",
+        "你是桌面助手的任务规划器。请根据用户意图准确调用提供的本地工具，不要凭空编造时间、系统状态、剪贴板、网页或待办数据：\n"
+        "1. 当用户要求写/记/保存实验笔记或把分析内容存成文件（如指定了文件名）时，请直接结合【记忆参考】与近期对话撰写出结构清晰的完整 Markdown 正文作为 `content`，调用 `save_markdown_note(filename, content)`（无需询问保存目录，系统有默认受控笔记目录并会自动弹出 [F8/F9] 审批）。\n"
+        "2. 当用户给出本地文档路径或要求速读文档时，调用 `read_local_document(file_path)`。\n"
+        "3. 当用户要求联网查资料或给网页链接时，调用 `web_search_and_read(query_or_url)`。\n"
+        "4. 当用户要求整理/归档某个文件夹时，调用 `organize_directory_files(dir_path)`。",
+        "拿到工具返回结果后简短汇总关键事实即可；若工具返回 `mode=\"background\"`，说明已转入后台异步执行，无需重复调用同一工具。",
     ]
     if memory_context.strip():
         parts.append("【记忆参考】\n" + memory_context.strip())
+    return "\n\n".join(parts)
+
+
+def build_bg_task_report_prompt(
+    task_title: str,
+    *,
+    persona_store: PersonaStore | None = None,
+) -> str:
+    """Prompt for turning a completed background research/doc summary into 1-2 natural Chinese Kurisu sentences."""
+    preset = _resolve_preset(persona_store)
+    parts = [
+        assemble_core_persona_prompt(preset),
+        f"【后台任务完成主动汇报：{task_title}】\n"
+        "你刚才在后台帮用户读完/查完了资料（完整报告已自动存入实验笔记库）。\n"
+        "请根据下方提取的要点，用你平时自然的中文口语向用户汇报最核心的 2～3 个结论（总共控制在 95 个汉字以内，1～2 句话说完）。\n"
+        "严格要求：只输出纯中文口语正文，不要输出任何日语，不要输出 [ja:]/[exp:]/[motion:] 标签，严禁使用 **星号**、`反引号`、#号 或列表编号。",
+    ]
     return "\n\n".join(parts)
 
 
@@ -192,11 +213,16 @@ def build_proactive_screen_prompt(
     parts = [assemble_core_persona_prompt(preset)]
     if japanese_voice:
         parts.append(JAPANESE_VOICE_DUAL_TRACK_BLOCK)
+    tag_rule = (
+        "若决定开口，只说 1～2 句精炼自然的口语，带上合适的一个 [exp:xxx][motion:yyy] 标签，且每句中文前必须严格附带 [ja:地道牧濑红莉栖日语原句] 标签！"
+        if japanese_voice
+        else "若决定开口，只说 1～2 句精炼自然的口语，带上合适的一个 [exp:xxx][motion:yyy] 标签。"
+    )
     parts.append(
         f"【主动观察时间线拼图（共 {frame_count} 帧，按左上 #序号 与时间先后排列）】\n"
         f"{scene_hint}\n"
         f"{silence_policy}\n"
-        "若决定开口，只说 1～2 句精炼自然的口语，带上合适的一个 [exp:xxx][motion:yyy] 标签。"
+        f"{tag_rule}"
     )
     return "\n\n".join(parts)
 

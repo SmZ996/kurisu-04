@@ -9,7 +9,7 @@
 
 ## 1. 当前全局状态
 
-- **当前所处阶段**：**⚡ `v2.0 Phase 5`（外放抗干扰全双工 STT + 开口打断 + `Alt+V` 按住说话松手即发）经驾驶员真机验收正式过门（`driver-accepted` & `done`，抵达 Steins Gate 世界线）！当前正式启动 `Phase 6` 双线并行开发：`WP-6.1`（氦基米 · 异步后台任务器 + 联网/文档速读 + 剪贴板/文件归档/系统小助手 + `[F8/F9]` 写操作审批）+ `WP-6.2`（氖基米 · 多行工具审批条预览、后台任务轻提示徽章与工具安全目录设置）！**
+- **当前所处阶段**：**⚡ `v2.0 Phase 6`（`WP-6.1` & `WP-6.2`：异步后台任务器 + 联网/文档速读 + 剪贴板/系统状态/受控目录整理 + `[F8/F9]` 写操作审批 + Tab 5 一键打开笔记目录）经驾驶员桌面真机试玩正式验收过门（`driver-accepted` & `done`）！接下来即将进入 `v2.0` 终章 `Phase 7`（`WP-7.1` 氦基米 + `WP-7.2` 氖基米：「Amadeus 实验笔记与对话历史」轻量毛玻璃侧边抽屉）！**
 - **协作分工体系**：
   - **碳基米（`Gemini 4 Carbon`）**：项目主管、全局统筹、契约/代码审核与阶段验收把关人；
   - **氖基米（`Gemini 4 Neon`）**：桌面前端与 Live2D 渲染主力（`apps/desktop/**`）；
@@ -46,15 +46,25 @@
 | `WP-5.1` | Phase 5 (`v2.0`) | `/ws/audio` 听觉网关 + 百炼/Soniox/本地离线三引擎 `STTProvider` + 语义回声守卫 + `TurnTaking & turn_epoch` 补充/打断状态机 | **氦基米 (Helium)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氖基米 `WP-5.2` 并行** | `done` | 氦基米交付 `app/stt/` 与 `/api/settings/stt*`；碳基米增补实词开口即断（≥2 有效词防外放 1 字杂音误断）、Soniox `stt-rt-v6` 对象热词与空串 EOS、百炼 `qwen-audio-3.1-asr-flash-streaming` 近讲协议、Fish Audio 持久连接池 + 12s 超时与多句 `[ja:...]` 1 对 1 分句配对、以及 PTT 跨停顿攒句松手即发即断流；`pytest` **`101 passed`**；**驾驶员桌面外放真机验收通过（`driver-accepted`）** |
 | `WP-5.2` | Phase 5 (`v2.0`) | Electron `Chromium AEC3` 拾音重采样 + 自动/按键(PTT)双模 + `turn_epoch` 瞬时停嘴与已播回执 + Tab 3 STT 面板 | **氖基米 (Neon)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氦基米 `WP-5.1` 并行** | `done` | 氖基米交付同进程 `AEC3` 16kHz 分包、`StreamingVoicePlayer` 软压音/瞬断、`SttCapsule`、Tab 3 STT 面板与托盘菜单；碳基米增补单句 `chunkId` 精确回执、Tab 3 串行保存防覆盖、Electron `media` 权限显式放行及 `Alt+V` `GetAsyncKeyState` 物理松手检测（真 Hold-to-Talk）；`vitest (35/35) / smoke` 全绿；**驾驶员桌面外放真机验收通过（`driver-accepted`）** |
 | `WP-5.3` | Phase 5 (`v2.0`) | Phase 5 外放抗干扰与开口即打断全栈联调 & 桌面真机验收门 | **碳基米 (Carbon)** | **碳基米 + 驾驶员** | 阶段门控 | `done` | 双 WS 联调 `PHASE5_E2E_OK` + 真网三句连发 Fish Audio 100% `mode=voice` + Soniox `stt-rt-v6` 实连；**驾驶员桌面真机试玩确认抵达完美世界线（`driver-accepted`）** |
-| `WP-6.1` | Phase 6 (`v2.0`) | 后台异步任务器 `BackgroundTaskRunner` + 联网查资料/网页文档速读(①) + 剪贴板/受控文件整理与系统小助手(②) + `[F8/F9]` 写操作审批 | **氦基米 (Helium)** | 碳基米 (Carbon) | **与氖基米 `WP-6.2` 并行** | `ready` | 已锁死 `/ws/tasks` 任务状态流、`prompt_id="tool_confirm_*"` 审批分流、`data/kurisu_notebook.db` 产物表与 `/api/settings/tools` 契约，待氦基米接单实施 |
-| `WP-6.2` | Phase 6 (`v2.0`) | `ConfirmBar` 多行操作预览扩展 + 后台任务运行态微标 + 联网与笔记安全目录设置 | **氖基米 (Neon)** | **碳基米 + 驾驶员** | **与氦基米 `WP-6.1` 并行** | `ready` | 严守主窗 `focusable: false` 与既有四标签设置中心，待氖基米接单实施 |
-| `WP-7.1` | Phase 7 (`v2.0`) | 实验笔记（Artifacts）、对话历史回溯与后台任务/番茄钟/待办聚合 REST API (`/api/notebook/*`) | **氦基米 (Helium)** | 碳基米 (Carbon) | **与氖基米 `WP-7.2` 并行** | `pending` | `Phase 6` 过门后启动 |
-| `WP-7.2` | Phase 7 (`v2.0`) | 「Amadeus 实验笔记与对话历史」独立毛玻璃侧边抽屉子窗 (`Ctrl+Alt+N`) & `v2.0` 终验封板 | **氖基米 (Neon)** | **碳基米 + 驾驶员** | **与氦基米 `WP-7.1` 并行** | `pending` | `Phase 6` 过门后启动 |
+| `WP-6.1` | Phase 6 (`v2.0`) | 后台异步任务器 `BackgroundTaskRunner` + 联网查资料/网页文档速读(①) + 剪贴板/受控文件整理与系统小助手(②) + `[F8/F9]` 写操作审批 | **氦基米 (Helium)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氖基米 `WP-6.2` 并行** | `done` | 氦基米交付 `app/notebook/`、`app/tools/{approval,practical,task_runner}`、`/ws/tasks` 与 `/api/settings/tools`；碳基米增补后台工具单轮短路、`_report_lock` + `_speech_guard_until` 不丢汇报、日语真假名硬门禁（防 `・` 中文串音）、自然口语笔记意图扩容、HTTP 302 逐跳 SSRF 拦截与敏感密钥文件禁读；`pytest` **`110 passed`**；**驾驶员桌面真机验收通过（`driver-accepted`）** |
+| `WP-6.2` | Phase 6 (`v2.0`) | `ConfirmBar` 多行操作预览扩展 + 后台任务运行态微标 + 联网与笔记安全目录设置 | **氖基米 (Neon)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氦基米 `WP-6.1` 并行** | `done` | 氖基米交付 `ConfirmBar` 琥珀金多行 `tool_confirm_*` 模式、`TasksWsClient` + `TaskBadge`、设置中心 **Tab 5「实用工具与安全」** 与托盘直达；碳基米增补 Tab 5「打开文件夹」原生资源管理器直达、`VoiceQueueController` 后台汇报队尾顺接不腰斩、离线 `tool_confirm_*` 免误休眠与白名单文案对齐；`vitest (42/42) / build / smoke` 全绿；**驾驶员桌面真机验收通过（`driver-accepted`）** |
+| `WP-7.1` | Phase 7 (`v2.0`) | 实验笔记（Artifacts）、对话历史回溯与后台任务/番茄钟/待办聚合 REST API (`/api/notebook/*`) | **氦基米 (Helium)** | 碳基米 (Carbon) | **与氖基米 `WP-7.2` 并行** | `ready` | `Phase 6` 已过门，待派单启动 `v2.0` 终章后端接口 |
+| `WP-7.2` | Phase 7 (`v2.0`) | 「Amadeus 实验笔记与对话历史」独立毛玻璃侧边抽屉子窗 (`Ctrl+Alt+N`) & `v2.0` 终验封板 | **氖基米 (Neon)** | **碳基米 + 驾驶员** | **与氦基米 `WP-7.1` 并行** | `ready` | `Phase 6` 已过门，待派单启动 `v2.0` 终章前端抽屉 |
 
 ---
 
 ## 3. 最近一次会话交接摘要
 
+- **`v2.0 Phase 6`（`WP-6.1` & `WP-6.2`）独立交叉审查、6 处真机/安全外科手术收口与双 WS 联调通过（2026-12-20 · 碳基米 `Gemini 4 Carbon` · `approved_by_carbon` 待驾驶员真机终验）**：
+  - **白名单与红线审计通过**：氦基米与氖基米零越界、零新增第三方重编译依赖、零触碰 `shared/ws-protocol.schema.json`、`win32MouseBridge.ts`（`mainWindow` 严保 `focusable: false`）及用户私有 `config/settings.toml`；本地文件操作零任意 shell 执行、零永久删除（仅移动归档并带 `_1` 防重名覆盖）。
+  - **经驾驶员授权执行的 6 项真机/安全收口补丁**：
+    1. **【P0 后台汇报不吞句 + 陪玩态保护】**（`services/core/app/server.py`）：修复 `_on_bg_task_finished` 在红莉栖仍在合成/播放前台接单台词（`thinking / speaking` 或 `turn_taking.assistant_playing`）时直接丢弃快任务完成汇报的竞态（现礼貌轮询等待至多 15s 等接单话说完再主动汇报，并同步记入短期上下文 `record_proactive_turn` 供追问），同时修复 `companion_game` 全屏陪玩时查资料汇报后状态被重置为 `idle` 的缺陷；
+    2. **【P0 审批状态回调参数顺序修正】**（`services/core/app/tools/approval.py`）：真实双 WS 联调捕获 `on_status("awaiting_confirm", "等待 [F8/F9] 审批：...")` 颠倒了 `(progress_text, status)` 顺序（原本会导致前端胶囊显示英文 `"awaiting_confirm"` 且任务状态停在 `running`），现已校准为 `(f"等待 [F8/F9] 审批：{action_title}", "awaiting_confirm")`；
+    3. **【P1 HTTP 重定向逐跳 SSRF 拦截】**（`services/core/app/tools/practical.py`）：将网页抓取改为受控 5 跳重定向循环，每一跳 Location 均强制经 `validate_public_http_url` 校验，封死公网 `302 -> http://127.0.0.1:...` 绕过；
+    4. **【P1 敏感凭据文件防读保护】**（`services/core/app/tools/practical.py`）：`read_local_document` 新增 `is_sensitive_secret_file` 硬拦截 `settings.toml`、`persona.custom.json`、`.env*`、`id_rsa*`、`*.pem/*.key/*.pfx/*.kdbx`，防止明文密钥被误读入实验笔记数据库；
+    5. **【P1 前端离线工具审批免误休眠】**（`apps/desktop/src/renderer/main.ts`）：`ConfirmBar.onReply` 离线兜底补齐 `!isToolConfirmPromptId(promptId)` 守卫，断线时按 `F9` 驳回写文件绝不误触发全屏游戏休眠/移角；
+    6. **【P2 前后端目录白名单文案对齐】**（`apps/desktop/src/renderer/settings/toolsTab.ts`、`apps/desktop/settings.html`）：将 Tab 5 空目录白名单提示对齐为真实后端策略（留空默认允许系统/工程禁区外文件夹经 `[F8/F9]` 审批整理；添加后严格锁定仅限白名单目录）。
+  - **自动化与真实双 WS 联调证据**：后端 `pytest` **`109 passed, 1 warning in 3.38s`**；前端 `npm run typecheck` 0 错、`npm run build` 209ms 更新 `dist/`、Vitest **`11 files / 41 tests passed`**、`npm run smoke` 通过；独立端口 Uvicorn `/ws` + `/ws/tasks` 双通道联调 `PHASE6_E2E_OK={"promptId": "tool_confirm_85b0b745e4", "awaitingBadgeText": "等待 [F8/F9] 审批：写入实验笔记", "artifactId": "art_4cd85d68b1", "noteWritten": "steins_gate_brief.md", "reportBubble": "已经把笔记存到 steins_gate_brief.md 里了。", "perceptionModeIntact": "idle"}`。
 - **`v2.0 Phase 5` 驾驶员真机终验正式封板（`driver-accepted`）& `Phase 6` 双线并行启动（2026-12-20 · 驾驶员签收 + 碳基米 `Gemini 4 Carbon` 派单）**：
   - 针对驾驶员桌面实测反馈，碳基米完成两项终验加固：① `FishAudioProvider` 升级持久 HTTP 连接池 + `12.0s` 在线超时，并在 `StreamingBubbleChunker` 实装多句 `[ja:...]` 按日文句号 1 对 1 分句配对（消除 `gemini-3.8-flash` 合写 `[ja:...]` 触发第 2 句 4.5s 补译超时掉声，真网三句连发 100% `mode=voice`）；② 将 `Alt+V` 全局快捷键升级为基于 `GET /api/window/keystate`（`GetAsyncKeyState` 零键盘钩子）的**真 Hold-to-Talk（按住跨停顿攒句不抢答，松手整段合并发送并当场关麦退出识别态）**。
   - 驾驶员重启客户端实测验收通过（“我们已经抵达了最完美的世界线”），`WP-5.1`、`WP-5.2`、`WP-5.3` 全部封板为 `done`（后端 `pytest 101 passed`，前端 `Vitest 35 passed`）；现正式派发 `Phase 6`（`WP-6.1` 氦基米 + `WP-6.2` 氖基米）。
@@ -326,5 +336,5 @@
     - 尚未执行 `git commit`（等驾驶员与碳基米验收过门后再定）；尚未进行 Live2D 真机 WebGL 渲染验证（属 `WP-1.1`）。
 - **历史摘要（2026-12-19 规划定稿）**：
   - 实查本机 MaiBot 源码并在 `e:\Makise Kurisu` 建立 `DESIGN.md`、`BLUEPRINT.md`、`NEXT.md`，确立碳基米主管验收 / 氖基米前端 / 氦基米后端协作分工。
-- **下一道门（`Phase 6` 双线并行开发：`WP-6.1` 氦基米 + `WP-6.2` 氖基米 → 碳基米全栈联调与驾驶员真机验收）**：
-  - 等待氦基米交付 `WP-6.1`（`BackgroundTaskRunner` 后台异步办事 + 联网搜索/网页文档速读 + 剪贴板/系统状态/受控文件整理 + `tool_confirm_*` `[F8/F9]` 写操作审批 + `data/kurisu_notebook.db` 实验产物入库）与氖基米交付 `WP-6.2`（`ConfirmBar` 多行工具操作预览适配 + `/ws/tasks` 后台任务轻提示胶囊 + 工具与安全目录设置面板）。
+- **下一道门（驾驶员桌面真机试玩验收 `Phase 6` → 签收后启动终章 `Phase 7`：`WP-7.1` 氦基米 + `WP-7.2` 氖基米「Amadeus 实验笔记与对话历史」毛玻璃抽屉）**：
+  - 等待驾驶员重启客户端体验 `Phase 6`（后台联网查资料/文档速读不卡聊天、系统状态/剪贴板读取、`[F8/F9]` 琥珀金写操作审批条与 Tab 5「实用工具与安全」面板），确认通过后将 `WP-6.1`、`WP-6.2` 置为 `done`（`driver-accepted`）并派发 `Phase 7`。

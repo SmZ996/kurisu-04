@@ -48,6 +48,15 @@
               >
                 记忆与印象
               </button>
+              <button
+                id="tab-btn-tools"
+                type="button"
+                class="tab-btn"
+                data-tab="tools"
+                role="tab"
+              >
+                实用工具与安全
+              </button>
             </nav>
           </div>
           <button id="close-btn" type="button" class="icon-close-btn" title="关闭 (Esc)">×</button>
@@ -1068,6 +1077,162 @@
             </div>
 
             <div id="mem-episodes-list" class="mem-card-list"></div>
+          </section>
+        </div>
+
+        <!-- ==================== TAB 5: 实用工具与安全 ==================== -->
+        <div id="pane-tools" class="settings-body hidden">
+          <section class="status-strip">
+            <div id="tools-status-badge" class="status-badge">
+              <span class="dot"></span>
+              <span id="tools-status-text">正在读取实用工具与安全配置…</span>
+            </div>
+          </section>
+
+          <!-- 1. 联网搜索与网页速读 -->
+          <section class="panel-section">
+            <div class="section-head">
+              <span class="section-title">联网搜索与网页速读</span>
+            </div>
+
+            <div class="switch-card">
+              <label class="switch-row">
+                <input id="tools-web-search-enabled" type="checkbox" checked />
+                <div class="switch-copy">
+                  <span class="switch-title">允许红莉栖在需要实时资料时联网检索与阅读网页</span>
+                  <span class="switch-sub">
+                    关闭后不会发起任何外部网页抓取或搜索请求，仅依赖本地记忆与已有知识作答。
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            <div class="two-col">
+              <label class="field">
+                <span class="field-label">搜索引擎</span>
+                <select id="tools-search-provider" class="field-select">
+                  <option value="duckduckgo">DuckDuckGo 免密钥直连</option>
+                  <option value="tavily">Tavily AI 搜索</option>
+                  <option value="bocha">博查 Bocha 中文搜索</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">独立网络代理（可选）</span>
+                <input
+                  id="tools-proxy-url"
+                  type="text"
+                  class="field-input"
+                  placeholder="例如 http://127.0.0.1:7890，留空则直连"
+                  spellcheck="false"
+                />
+              </label>
+            </div>
+
+            <div id="tools-tavily-panel" class="tools-provider-card hidden">
+              <div class="field">
+                <div class="field-label-row">
+                  <span class="field-label">Tavily API Key</span>
+                  <span id="tools-tavily-key-hint" class="key-saved-hint">未配置</span>
+                </div>
+                <div class="input-with-btn">
+                  <input
+                    id="tools-tavily-key"
+                    type="password"
+                    class="field-input"
+                    placeholder="已保存密钥时留空即保持不变"
+                    spellcheck="false"
+                  />
+                  <button id="btn-tools-toggle-tavily-key" type="button" class="ghost-btn">
+                    显示
+                  </button>
+                  <button id="btn-tools-clear-tavily-key" type="button" class="ghost-btn">
+                    清空
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div id="tools-bocha-panel" class="tools-provider-card hidden">
+              <div class="field">
+                <div class="field-label-row">
+                  <span class="field-label">博查 Bocha API Key</span>
+                  <span id="tools-bocha-key-hint" class="key-saved-hint">未配置</span>
+                </div>
+                <div class="input-with-btn">
+                  <input
+                    id="tools-bocha-key"
+                    type="password"
+                    class="field-input"
+                    placeholder="已保存密钥时留空即保持不变"
+                    spellcheck="false"
+                  />
+                  <button id="btn-tools-toggle-bocha-key" type="button" class="ghost-btn">
+                    显示
+                  </button>
+                  <button id="btn-tools-clear-bocha-key" type="button" class="ghost-btn">
+                    清空
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 2. 本地文件与笔记安全护栏 -->
+          <section class="panel-section">
+            <div class="section-head">
+              <span class="section-title">本地文件与笔记安全护栏</span>
+            </div>
+
+            <div class="switch-card">
+              <label class="switch-row">
+                <input id="tools-require-confirm-writes" type="checkbox" checked />
+                <div class="switch-copy">
+                  <span class="switch-title">写入/移动文件前必须弹出 [F8/F9] 确认条（推荐默认开启）</span>
+                  <span class="switch-sub">
+                    涉及本地写文件或整理归档目录时，先在红莉栖头顶展示目标路径与变更预览，经你按键确认后再执行。
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label">默认 Markdown 实验笔记保存目录</span>
+                <span class="key-saved-hint">相对 services/core 或填写绝对路径</span>
+              </div>
+              <div class="input-with-btn">
+                <input
+                  id="tools-notes-output-dir"
+                  type="text"
+                  class="field-input"
+                  placeholder="data/notes"
+                  spellcheck="false"
+                />
+                <button id="btn-tools-open-notes-dir" type="button" class="mini-action-btn">
+                  打开文件夹
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="field-label-row">
+                <span class="field-label">允许红莉栖帮忙整理归档的文件夹白名单（可选收紧）</span>
+                <span class="key-saved-hint">留空=禁区外经 F8/F9 审批可整理 · 添加后=仅限白名单目录</span>
+              </div>
+              <div class="input-with-btn">
+                <input
+                  id="tools-new-dir-input"
+                  type="text"
+                  class="field-input"
+                  placeholder="输入文件夹绝对路径，例如 D:\Downloads 或 E:\Notes"
+                  spellcheck="false"
+                />
+                <button id="btn-tools-add-dir" type="button" class="mini-action-btn">
+                  + 添加目录
+                </button>
+              </div>
+              <div id="tools-allowed-dirs-list" class="tools-dir-list"></div>
+            </div>
           </section>
         </div>
 

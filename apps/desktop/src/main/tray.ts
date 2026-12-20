@@ -177,6 +177,10 @@ export class KurisuTrayManager {
         label: '记忆库查看与调整…',
         click: () => this.callbacks.onOpenSettings('memory')
       },
+      {
+        label: '实用工具与安全设置…',
+        click: () => this.callbacks.onOpenSettings('tools')
+      },
       { type: 'separator' },
       {
         label: `帧率模式 (当前 ${state.fps} FPS)`,

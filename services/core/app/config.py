@@ -248,6 +248,29 @@ class RuntimeConfigStore:
             cfg = self._data.get("perception", {})
             return copy.deepcopy(cfg) if isinstance(cfg, dict) else {}
 
+    def get_tools_config(self) -> dict[str, Any]:
+        """Return a deep copy of `[tools]` section (or empty dict)."""
+        with self._lock:
+            cfg = self._data.get("tools", {})
+            return copy.deepcopy(cfg) if isinstance(cfg, dict) else {}
+
+    def resolve_tools_api_key(self, provider_name: str) -> str:
+        """Resolve search API key (`tavily` / `bocha`): prefer settings.toml, fallback to env var."""
+        tools_cfg = self.get_tools_config()
+        key_field = f"{provider_name}_api_key"
+        env_field = f"{provider_name}_api_key_env"
+        direct = str(tools_cfg.get(key_field, "") or "").strip()
+        if direct:
+            return direct
+        default_env = {
+            "tavily": "TAVILY_API_KEY",
+            "bocha": "BOCHA_API_KEY",
+        }.get(provider_name, "")
+        env_name = str(tools_cfg.get(env_field, default_env) or "").strip()
+        if env_name:
+            return os.environ.get(env_name, "").strip()
+        return ""
+
     def get_slot_config(self, slot_name: str) -> dict[str, Any]:
         """Return a deep copy of `[models.slots.<slot_name>]` (or empty dict)."""
         with self._lock:

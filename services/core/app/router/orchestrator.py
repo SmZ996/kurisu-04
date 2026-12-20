@@ -14,6 +14,7 @@ from typing import Any
 
 from app.config import RuntimeConfigStore
 from app.prompts.kurisu import (
+    build_bg_task_report_prompt,
     build_confirm_prompt_text,
     build_fast_condenser_prompt,
     build_fullscreen_confirm_llm_prompt,
@@ -65,9 +66,37 @@ _TOOL_INTENT_RE = re.compile(
     r"(?:\d+|半|一|二|两|三|四|五|六|七|八|九|十|十五|二十|二十五|三十|四十|四十五|五十|六十)\s*(?:秒|分钟?|小时|钟头)后?|"
     r"半小时|一刻钟|到点|时间到了|"
     r"提醒我|叫我|喊我|催我|叫醒我|取消提醒|取消定时|取消番茄钟|取消闹钟|停掉计时|"
-    r"还剩多久|还剩几分钟|剩多少时间|还有多久)",
+    r"还剩多久|还剩几分钟|剩多少时间|还有多久|"
+    r"搜索|搜一下|查一下|查资料|联网|调研|网页|链接|https?://|速读|pdf|readme|"
+    r"(?:读|看|总结|分析|提取|浏览)[^。！？\n]{0,24}(?:文档|文件|\.md|\.txt|\.pdf|\.json|\.log|\.csv)|"
+    r"[a-zA-Z]:[\\/][^\s\"'<>|]+|"
+    r"系统状态|cpu|内存|显存|gpu|磁盘|剪贴板|"
+    r"实验笔记|保存笔记|写笔记|记笔记|存笔记|文件名(?:叫|为|是)?|落盘|存成文件|保存到本地|"
+    r"(?:写|记|存|保存|生成|导出|建)[^。！？\n]{0,28}(?:笔记|简报|markdown|\.md)|"
+    r"(?:笔记|简报)[^。！？\n]{0,20}(?:保存|存下|写入|落盘|导出)|"
+    r"(?:整理|归档|分类)[^。！？\n]{0,24}(?:文件|目录|文件夹|桌面|下载)|归档)",
     re.IGNORECASE,
 )
+
+
+def _is_valid_japanese_voice_line(text: str) -> bool:
+    """Hard gatekeeper for `voice_language == 'ja'`: blocks Chinese text from ever leaking into TTS!
+
+    - Excludes U+30FB (`・` middle dot often used in Chinese lists/titles) from kana detection.
+    - Pure ASCII/Latin phrases (e.g. 'El Psy Kongroo', 'OK') are allowed.
+    - Any line containing CJK ideographs MUST contain real Hiragana (U+3041..U+3096) or Katakana (U+30A1..U+30FA).
+    """
+    cleaned = clean_spoken_text(text)
+    if not cleaned:
+        return False
+    has_real_kana = any(
+        ("\u3041" <= ch <= "\u3096") or ("\u30a1" <= ch <= "\u30fa")
+        for ch in cleaned
+    )
+    if has_real_kana:
+        return True
+    has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in cleaned)
+    return not has_cjk
 
 
 def _new_id(prefix: str) -> str:
@@ -198,16 +227,15 @@ class MultiModelRouter:
             tts_cfg = self.config.get_tts_config()
             voice_lang = str(tts_cfg.get("voice_language") or "ja").strip().lower()
             if voice_lang == "ja":
-                if spoken_text and spoken_text.strip():
+                if spoken_text and _is_valid_japanese_voice_line(spoken_text):
                     voice_line = spoken_text.strip()
                 elif not clean_spoken_text(text):
                     voice_line = ""
-                elif any("\u3040" <= ch <= "\u30ff" for ch in text) or not any(
-                    "\u4e00" <= ch <= "\u9fff" for ch in text
-                ):
+                elif _is_valid_japanese_voice_line(text):
                     voice_line = clean_spoken_text(text)
                 else:
-                    voice_line = await self._translate_line_to_kurisu_ja(text.strip())
+                    translated = await self._translate_line_to_kurisu_ja(text.strip())
+                    voice_line = translated if _is_valid_japanese_voice_line(translated) else ""
             else:
                 voice_line = clean_spoken_text(text) or (spoken_text or "").strip()
 
@@ -402,7 +430,7 @@ class MultiModelRouter:
         if not cleaned:
             return ""
         sys_prompt = (
-            "把输入的中文台词翻成《命运石之门》牧濑红莉栖地道自然的日语口语台词（一句简短口语，不要任何括号、引号、解释或前缀）。"
+            "你是《命运石之门》牧濑红莉栖日语台词翻译器。无论输入是陈述句还是反问句，都【只把输入句子本身翻译成地道自然的日语口语】（必须包含日文假名，严禁回答问题，严禁输出中文，不要任何括号、引号、解释或前缀）。"
         )
         messages = [
             ChatMessage(role="system", content=sys_prompt),
@@ -419,6 +447,62 @@ class MultiModelRouter:
         except Exception as exc:
             logger.warning("Japanese fallback translation skipped (%r)", exc)
             return ""
+
+    async def condense_for_tool(self, raw_text: str, target_chars: int = 500) -> str:
+        """Public wrapper for stateless Slot A condensation used by Phase 6 background tools."""
+        summary, _ = await self._condense_text(raw_text, target_chars)
+        return summary
+
+    @staticmethod
+    def _strip_markdown_decorations(text: str) -> str:
+        cleaned = re.sub(r"```[\s\S]*?```", " ", text or "")
+        cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
+        cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
+        cleaned = re.sub(r"^#{1,6}\s*", "", cleaned, flags=re.MULTILINE)
+        cleaned = re.sub(r"^\s*[-*+]\s+", "", cleaned, flags=re.MULTILINE)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        return cleaned
+
+    async def phrase_bg_task_report(
+        self,
+        task_title: str,
+        raw_summary: str,
+        *,
+        tool_name: str = "",
+        status: str = "completed",
+    ) -> tuple[str, str | None]:
+        """Turn background task output into concise spoken Kurisu prose (plus optional Japanese voice line)."""
+        base = (raw_summary or f"后台任务「{task_title}」已完成。").strip()
+        # Short direct action results (e.g. save_markdown_note, organize_directory_files, or cancelled/failed)
+        # are already clean 1-sentence spoken lines.
+        if status != "completed" or tool_name in ("save_markdown_note", "organize_directory_files") or len(base) <= 72:
+            return self._strip_markdown_decorations(base)[:160], None
+
+        if not self.config.has_any_api_key():
+            return f"「{task_title}」看完了，重点是：{self._strip_markdown_decorations(base)[:120]}", None
+
+        messages = [
+            ChatMessage(
+                role="system",
+                content=build_bg_task_report_prompt(
+                    task_title,
+                    persona_store=self.persona_store,
+                ),
+            ),
+            ChatMessage(role="user", content=f"提取要点：\n{base[:1200]}"),
+        ]
+        try:
+            async with asyncio.timeout(12.0):
+                res, _ = await self._complete_with_fallback("fast_gate", messages)
+            chunker = StreamingBubbleChunker()
+            segs = list(chunker.feed(res.text))
+            segs.extend(chunker.finish())
+            clean_zh = self._strip_markdown_decorations("".join(s.text for s in segs))
+            if clean_zh:
+                return clean_zh[:180], None
+        except Exception as exc:
+            logger.debug("Background task spoken phrasing fell back to plain summary: %s", exc)
+        return f"「{task_title}」已经读完记进实验笔记了，核心是：{self._strip_markdown_decorations(base)[:120]}", None
 
     async def _condense_text(self, raw_text: str, target_chars: int) -> tuple[str, int]:
         """Run stateless Slot A (fast_gate) condenser with NO parent conversation history."""
@@ -446,10 +530,14 @@ class MultiModelRouter:
         condense_target: int,
     ) -> tuple[str, int, bool, int]:
         """Run bounded Slot D Function Calling loop (stop-loss on max rounds or 2 failures)."""
+        import json as _json
+
         max_rounds = self._max_tool_rounds()
         tool_defs = self.tool_registry.definitions()
+        recent_history = self._history_messages()[-8:]
         messages: list[ChatMessage] = [
             ChatMessage(role="system", content=build_tool_planner_prompt(memory_context=memory_context)),
+            *recent_history,
             ChatMessage(role="user", content=user_text),
         ]
 
@@ -474,12 +562,20 @@ class MultiModelRouter:
             messages.append(
                 ChatMessage(role="assistant", content=result.text, tool_calls=result.tool_calls)
             )
+            all_background_ok = bool(result.tool_calls)
             for tc in result.tool_calls:
                 ok, output = self.tool_registry.execute(tc.name, tc.arguments)
                 if ok:
                     consecutive_failures = 0
+                    try:
+                        parsed_out = _json.loads(output)
+                        if not (isinstance(parsed_out, dict) and parsed_out.get("mode") == "background"):
+                            all_background_ok = False
+                    except Exception:
+                        all_background_ok = False
                 else:
                     consecutive_failures += 1
+                    all_background_ok = False
 
                 if len(output) > condense_trigger:
                     output, c_fb = await self._condense_text(output, condense_target)
@@ -495,6 +591,11 @@ class MultiModelRouter:
                     logger.warning("Slot D hit 2 consecutive tool failures; stopping early")
                     evidence_lines.append("（工具连续失败 2 次，已止损不再重试。）")
                     return "\n".join(evidence_lines), rounds_done, condensed_any, fallbacks_total
+
+            if all_background_ok:
+                # Background job already launched asynchronously: skip redundant 2nd Slot D LLM round
+                # so Slot C can acknowledge immediately!
+                break
 
         return "\n".join(evidence_lines), rounds_done, condensed_any, fallbacks_total
 
@@ -727,14 +828,15 @@ class MultiModelRouter:
                 and self.tts_service.active_mode() != "bubble_only"
             ):
                 if use_japanese_voice:
-                    if spoken_text and spoken_text.strip():
+                    if spoken_text and _is_valid_japanese_voice_line(spoken_text):
                         voice_line = spoken_text.strip()
                     elif not clean_spoken_text(text_chunk):
                         voice_line = ""
-                    elif _has_ja_kana_or_ascii_only(text_chunk):
+                    elif _is_valid_japanese_voice_line(text_chunk):
                         voice_line = text_chunk.strip()
                     else:
-                        voice_line = await self._translate_line_to_kurisu_ja(text_chunk.strip())
+                        translated = await self._translate_line_to_kurisu_ja(text_chunk.strip())
+                        voice_line = translated if _is_valid_japanese_voice_line(translated) else ""
                 else:
                     voice_line = text_chunk.strip() or (spoken_text or "").strip()
 

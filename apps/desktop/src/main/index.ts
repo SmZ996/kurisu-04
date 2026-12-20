@@ -7,7 +7,8 @@ import {
   net,
   protocol,
   screen,
-  session
+  session,
+  shell
 } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1087,7 +1088,7 @@ function openSettingsWindow(tab: SettingsTabName = 'persona'): void {
   }
 
   const display = screen.getPrimaryDisplay();
-  const winW = 820;
+  const winW = 880;
   const winH = 740;
   const x = Math.round(display.workArea.x + (display.workArea.width - winW) / 2);
   const y = Math.round(display.workArea.y + (display.workArea.height - winH) / 2);
@@ -1724,7 +1725,9 @@ function setupIpc(): void {
 
   ipcMain.on(IPC_CHANNELS.OPEN_SETTINGS_WINDOW, (_event, tab?: SettingsTabName) => {
     const resolvedTab: SettingsTabName =
-      tab === 'api' || tab === 'audio' || tab === 'memory' ? tab : 'persona';
+      tab === 'api' || tab === 'audio' || tab === 'memory' || tab === 'tools'
+        ? tab
+        : 'persona';
     openSettingsWindow(resolvedTab);
   });
 
@@ -2056,6 +2059,72 @@ function setupIpc(): void {
       };
     }
   });
+
+  ipcMain.handle(IPC_CHANNELS.GET_TOOLS_SETTINGS, async () => {
+    try {
+      const res = await callBackendJson('/api/settings/tools', 'GET');
+      return { ok: true, ...res };
+    } catch (err) {
+      return {
+        ok: false,
+        web_search_enabled: true,
+        search_provider: 'duckduckgo',
+        tavily_api_key_configured: false,
+        tavily_api_key: '',
+        clear_tavily_api_key: false,
+        bocha_api_key_configured: false,
+        bocha_api_key: '',
+        clear_bocha_api_key: false,
+        proxy_url: '',
+        notes_output_dir: 'data/notes',
+        allowed_organize_dirs: [],
+        require_confirm_for_writes: true,
+        error: `无法读取实用工具与安全设置：${err instanceof Error ? err.message : String(err)}`
+      };
+    }
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SAVE_TOOLS_SETTINGS,
+    async (_event, payload: Record<string, unknown>) => {
+      try {
+        const res = await callBackendJson('/api/settings/tools', 'POST', payload);
+        return { ok: true, ...res };
+      } catch (err) {
+        return {
+          ok: false,
+          error: `保存实用工具与安全设置失败：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.OPEN_TOOLS_FOLDER,
+    async (_event, rawDir?: string) => {
+      try {
+        const cleaned =
+          (typeof rawDir === 'string' ? rawDir : '')
+            .trim()
+            .replace(/^["']+|["']+$/g, '')
+            .trim() || 'data/notes';
+        const resolved = path.isAbsolute(cleaned)
+          ? path.resolve(cleaned)
+          : path.resolve(REPO_ROOT, 'services/core', cleaned);
+        fs.mkdirSync(resolved, { recursive: true });
+        const errMsg = await shell.openPath(resolved);
+        if (errMsg) {
+          return { ok: false, path: resolved, error: `打开文件夹失败：${errMsg}` };
+        }
+        return { ok: true, path: resolved };
+      } catch (err) {
+        return {
+          ok: false,
+          error: `无法打开目标文件夹：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
 
   ipcMain.on(IPC_CHANNELS.SMOKE_STATUS, (_event, report) => {
     if (!IS_SMOKE_TEST) return;

@@ -1,6 +1,7 @@
 import './settings.css';
 import { MemoryTabController } from './memoryTab';
 import { SttPanelController } from './sttPanel';
+import { ToolsTabController } from './toolsTab';
 import type {
   AudioSettingsSavePayload,
   AudioSettingsView,
@@ -37,10 +38,12 @@ const tabBtnPersona = document.getElementById('tab-btn-persona') as HTMLButtonEl
 const tabBtnApi = document.getElementById('tab-btn-api') as HTMLButtonElement;
 const tabBtnAudio = document.getElementById('tab-btn-audio') as HTMLButtonElement;
 const tabBtnMemory = document.getElementById('tab-btn-memory') as HTMLButtonElement;
+const tabBtnTools = document.getElementById('tab-btn-tools') as HTMLButtonElement;
 const panePersona = document.getElementById('pane-persona') as HTMLDivElement;
 const paneApi = document.getElementById('pane-api') as HTMLDivElement;
 const paneAudio = document.getElementById('pane-audio') as HTMLDivElement;
 const paneMemory = document.getElementById('pane-memory') as HTMLDivElement;
+const paneTools = document.getElementById('pane-tools') as HTMLDivElement;
 const closeBtn = document.getElementById('close-btn') as HTMLButtonElement;
 const cancelBtn = document.getElementById('cancel-btn') as HTMLButtonElement;
 const saveBtn = document.getElementById('save-btn') as HTMLButtonElement;
@@ -48,7 +51,10 @@ const feedbackMsg = document.getElementById('feedback-msg') as HTMLSpanElement;
 
 const urlTabParam = new URLSearchParams(window.location.search).get('tab');
 let activeTab: SettingsTabName =
-  urlTabParam === 'api' || urlTabParam === 'audio' || urlTabParam === 'memory'
+  urlTabParam === 'api' ||
+  urlTabParam === 'audio' ||
+  urlTabParam === 'memory' ||
+  urlTabParam === 'tools'
     ? urlTabParam
     : 'persona';
 
@@ -157,6 +163,11 @@ const sttPanel = new SttPanelController({
   setFeedback
 });
 
+const toolsTab = new ToolsTabController({
+  desktop,
+  setFeedback
+});
+
 function setFeedback(msg: string, tone: 'neutral' | 'ok' | 'err' = 'neutral'): void {
   feedbackMsg.textContent = msg;
   feedbackMsg.className = `feedback-msg${tone === 'ok' ? ' ok' : tone === 'err' ? ' err' : ''}`;
@@ -168,21 +179,26 @@ function switchTab(nextTab: SettingsTabName): void {
   const isApi = nextTab === 'api';
   const isAudio = nextTab === 'audio';
   const isMemory = nextTab === 'memory';
+  const isTools = nextTab === 'tools';
   tabBtnPersona.classList.toggle('active', isPersona);
   tabBtnApi.classList.toggle('active', isApi);
   tabBtnAudio.classList.toggle('active', isAudio);
   tabBtnMemory.classList.toggle('active', isMemory);
+  tabBtnTools.classList.toggle('active', isTools);
   panePersona.classList.toggle('hidden', !isPersona);
   paneApi.classList.toggle('hidden', !isApi);
   paneAudio.classList.toggle('hidden', !isAudio);
   paneMemory.classList.toggle('hidden', !isMemory);
+  paneTools.classList.toggle('hidden', !isTools);
   saveBtn.textContent = isPersona
     ? '保存人设并立即生效'
     : isApi
       ? '保存 API 配置并立即生效'
       : isAudio
         ? '保存语音与听觉设置并生效'
-        : '刷新记忆列表';
+        : isTools
+          ? '保存工具与安全设置并生效'
+          : '刷新记忆列表';
   setFeedback('');
   if (isAudio && desktop) {
     void Promise.all([desktop.getAudioSettings(), desktop.getSttSettings()]).then(
@@ -193,6 +209,8 @@ function switchTab(nextTab: SettingsTabName): void {
     );
   } else if (isMemory && desktop) {
     void memoryTab.refresh(true);
+  } else if (isTools && desktop) {
+    void toolsTab.refresh(true);
   }
 }
 
@@ -200,6 +218,7 @@ tabBtnPersona.addEventListener('click', () => switchTab('persona'));
 tabBtnApi.addEventListener('click', () => switchTab('api'));
 tabBtnAudio.addEventListener('click', () => switchTab('audio'));
 tabBtnMemory.addEventListener('click', () => switchTab('memory'));
+tabBtnTools.addEventListener('click', () => switchTab('tools'));
 
 // ==================== Persona Logic ====================
 
@@ -981,6 +1000,15 @@ saveBtn.addEventListener('click', async () => {
     } else if (activeTab === 'memory') {
       setFeedback('正在刷新记忆列表…');
       await memoryTab.refresh(false);
+    } else if (activeTab === 'tools') {
+      setFeedback('正在保存实用工具与安全设置…');
+      const view = await desktop.saveToolsSettings(toolsTab.collectPayload());
+      if (view && view.ok !== false) {
+        toolsTab.renderView(view, true);
+        setFeedback('实用工具与安全设置已保存并立即生效！', 'ok');
+      } else {
+        setFeedback(view?.error || '保存实用工具与安全设置失败', 'err');
+      }
     } else {
       const model = getEffectivePrimaryModel();
       if (!primaryUrl.value.trim() || !model) {
@@ -1024,18 +1052,20 @@ async function init(): Promise<void> {
     switchTab(tab);
   });
 
-  const [personaView, llmView, audioView, sttView, memoryView] = await Promise.all([
+  const [personaView, llmView, audioView, sttView, memoryView, toolsView] = await Promise.all([
     desktop.getPersonaSettings(),
     desktop.getLlmSettings(),
     desktop.getAudioSettings(),
     desktop.getSttSettings(),
-    desktop.getMemories()
+    desktop.getMemories(),
+    desktop.getToolsSettings()
   ]);
   renderPersonaView(personaView);
   renderLlmView(llmView);
   renderAudioView(audioView);
   sttPanel.renderView(sttView);
   memoryTab.renderView(memoryView);
+  toolsTab.renderView(toolsView, true);
 
   if (llmView.ok && llmView.primary.base_url && llmView.primary.has_api_key) {
     await fetchModelsForSource('primary', true);

@@ -145,6 +145,10 @@ export class LipSyncSmoother {
 /**
  * Pure utterance-aware FIFO queue controller (decoupled from WebAudio DOM for deterministic unit testing).
  */
+function isNonInterruptingSystemUtterance(utteranceId: string): boolean {
+  return utteranceId.startsWith('task-') || utteranceId.startsWith('timer-');
+}
+
 export class VoiceQueueController {
   private activeUtteranceId: string | null = null;
   private readonly queue: VoiceChunkInput[] = [];
@@ -159,11 +163,16 @@ export class VoiceQueueController {
 
   /**
    * Enqueues a chunk. If `utteranceId` differs from the active utterance, returns `interrupted: true`
-   * after clearing all stale queued chunks so the caller can stop current audio immediately.
+   * after clearing all stale queued chunks — EXCEPT for background `task-*` / `timer-*` notifications,
+   * which append smoothly behind the currently finishing sentence instead of chopping it mid-word!
    */
   enqueue(chunk: VoiceChunkInput): { interrupted: boolean } {
     let interrupted = false;
-    if (this.activeUtteranceId !== null && chunk.utteranceId !== this.activeUtteranceId) {
+    if (
+      this.activeUtteranceId !== null &&
+      chunk.utteranceId !== this.activeUtteranceId &&
+      !isNonInterruptingSystemUtterance(chunk.utteranceId)
+    ) {
       this.queue.length = 0;
       interrupted = true;
     }

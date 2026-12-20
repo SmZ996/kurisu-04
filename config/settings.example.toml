@@ -302,3 +302,20 @@ fullscreen_ignore_processes = [
   "shellexperiencehost.exe",
   "applicationframehost.exe",
 ]
+
+[tools]
+# v2.0 Phase 6: Async background assistant tools & safety guardrails
+web_search_enabled = true
+# Allowed: "duckduckgo" (keyless HTML) | "tavily" | "bocha"
+search_provider = "duckduckgo"
+tavily_api_key_env = "TAVILY_API_KEY"
+tavily_api_key = ""
+bocha_api_key_env = "BOCHA_API_KEY"
+bocha_api_key = ""
+proxy_url = ""
+# Controlled output directory for saved Markdown notes (relative to services/core/)
+notes_output_dir = "data/notes"
+# Optional whitelist of directories allowed for file organization (empty = allow non-system, non-repo dirs)
+allowed_organize_dirs = []
+# Mandatory [F8/F9] confirm prompt before writing notes or moving files
+require_confirm_for_writes = true
