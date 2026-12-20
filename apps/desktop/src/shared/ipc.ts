@@ -6,6 +6,7 @@ import type {
   WindowAction
 } from './protocol';
 import type { PendingAttachment } from './attachments';
+import type { LocalePreference, SupportedLocale } from './i18n';
 
 export interface CursorBroadcastPayload {
   /** Global cursor screen coordinates */
@@ -36,6 +37,8 @@ export type SttProviderName = 'bailian' | 'soniox' | 'local_offline' | 'disabled
 export type SttQuickMode = 'off' | 'auto' | 'ptt';
 
 export interface DesktopStateSnapshot {
+  locale: SupportedLocale;
+  localePreference: LocalePreference;
   fps: FpsOption;
   lockedClickThrough: boolean;
   companionClickThrough: boolean;
@@ -210,10 +213,400 @@ export interface ToolsSettingsView extends ToolsSettingsData {
   error?: string;
 }
 
+export interface LocaleSettingsView {
+  ok: boolean;
+  preference: LocalePreference;
+  locale: SupportedLocale;
+  active_preset_id?: string;
+  error?: string;
+}
+
 export interface OpenToolsFolderResult {
   ok: boolean;
   path?: string;
   error?: string;
+}
+
+export type NotebookTabName = 'artifacts' | 'history' | 'tasks';
+
+export interface NotebookOpenOptions {
+  tab?: NotebookTabName;
+  artifactId?: string;
+}
+
+export type NotebookArtifactKind =
+  | 'web_research'
+  | 'doc_summary'
+  | 'clipboard_note'
+  | 'file_organize'
+  | 'system_report'
+  | 'mcp_result';
+
+export interface NotebookArtifactSummary {
+  artifact_id: string;
+  title: string;
+  kind: NotebookArtifactKind | string;
+  summary?: string;
+  source?: string;
+  tags?: string[];
+  created_at: number;
+  updated_at?: number;
+}
+
+export interface NotebookArtifactDetail extends NotebookArtifactSummary {
+  content_md: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface NotebookArtifactsListView {
+  ok: boolean;
+  artifacts: NotebookArtifactSummary[];
+  total?: number;
+  error?: string;
+}
+
+export interface NotebookArtifactDetailView {
+  ok: boolean;
+  artifact?: NotebookArtifactDetail | null;
+  error?: string;
+}
+
+export type NotebookArtifactMutatePayload =
+  | { action: 'update'; artifact_id: string; title?: string; content_md: string }
+  | { action: 'delete'; artifact_id: string }
+  | { action: 'export'; artifact_id: string; output_dir?: string; filename?: string };
+
+export interface NotebookArtifactMutateResult {
+  ok: boolean;
+  artifact?: NotebookArtifactDetail | null;
+  exported_path?: string;
+  output_dir?: string;
+  detail?: string;
+  error?: string;
+}
+
+export interface NotebookHistoryItem {
+  id: number | string;
+  role: 'user' | 'assistant' | 'system' | string;
+  content: string;
+  user_text?: string;
+  assistant_text?: string;
+  source?: 'voice' | 'text' | 'proactive' | 'task' | 'screen' | 'bg_task' | string;
+  interrupted?: boolean;
+  created_at: number;
+}
+
+export interface NotebookHistoryView {
+  ok: boolean;
+  items: NotebookHistoryItem[];
+  total?: number;
+  error?: string;
+}
+
+export interface NotebookTodoItem {
+  id: string;
+  title: string;
+  done: boolean;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface NotebookPomodoroView {
+  active: boolean;
+  label?: string;
+  duration_min?: number;
+  remaining_sec?: number;
+  ends_at?: number | null;
+}
+
+export interface NotebookTaskSummary {
+  task_id: string;
+  title: string;
+  tool_name: string;
+  status: string;
+  progress_text: string;
+  created_at: number;
+  finished_at: number | null;
+  artifact_id: string | null;
+}
+
+export interface NotebookTasksView {
+  ok: boolean;
+  active_count?: number;
+  tasks: NotebookTaskSummary[];
+  todos: NotebookTodoItem[];
+  pomodoro: NotebookPomodoroView | null;
+  error?: string;
+}
+
+export type NotebookTodoMutatePayload =
+  | { action: 'add'; title: string }
+  | { action: 'toggle'; id: string; done?: boolean }
+  | { action: 'delete'; id: string };
+
+export type NotebookPomodoroMutatePayload =
+  | { action: 'start'; minutes: number; label?: string }
+  | { action: 'cancel' };
+
+export type McpTransport = 'stdio' | 'http';
+
+export interface McpToolInfo {
+  name: string;
+  registered_name?: string;
+  description: string;
+}
+
+export interface McpServerView {
+  id: string;
+  name: string;
+  enabled: boolean;
+  transport: McpTransport;
+  command: string;
+  args: string[];
+  env_keys: string[];
+  url: string;
+  header_keys: string[];
+  require_confirm: boolean;
+  timeout_sec: number;
+  status: 'connected' | 'disconnected' | 'error';
+  last_error: string;
+  tools: McpToolInfo[];
+}
+
+export interface McpSettingsView {
+  ok: boolean;
+  enabled: boolean;
+  total_tools: number;
+  servers: McpServerView[];
+  error?: string;
+}
+
+export interface McpServerSaveItem {
+  id: string;
+  name: string;
+  enabled: boolean;
+  transport: McpTransport;
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+  clear_env_keys?: string[];
+  url: string;
+  headers?: Record<string, string>;
+  clear_header_keys?: string[];
+  require_confirm: boolean;
+  timeout_sec: number;
+}
+
+export interface McpSettingsSavePayload {
+  enabled: boolean;
+  servers: McpServerSaveItem[];
+}
+
+export interface McpProbePayload {
+  server: McpServerSaveItem;
+}
+
+export interface McpProbeResult {
+  ok: boolean;
+  latency_ms: number;
+  tools: Array<{ name: string; description: string }>;
+  detail: string;
+  error?: string;
+}
+
+// ==================== Backend <-> Renderer Wire Contract Adapters ====================
+
+function normalizeArtifactSummaryObj(raw: Record<string, unknown>): NotebookArtifactSummary {
+  return {
+    artifact_id: String(raw.artifact_id ?? ''),
+    title: String(raw.title ?? ''),
+    kind: String(raw.kind ?? 'web_research'),
+    summary:
+      typeof raw.preview === 'string'
+        ? raw.preview
+        : typeof raw.summary === 'string'
+          ? raw.summary
+          : '',
+    source:
+      typeof raw.source_ref === 'string'
+        ? raw.source_ref
+        : typeof raw.source === 'string'
+          ? raw.source
+          : '',
+    tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)) : undefined,
+    created_at: typeof raw.created_at === 'number' ? raw.created_at : 0,
+    updated_at: typeof raw.updated_at === 'number' ? raw.updated_at : undefined
+  };
+}
+
+function normalizeArtifactDetailObj(raw: Record<string, unknown>): NotebookArtifactDetail {
+  return {
+    ...normalizeArtifactSummaryObj(raw),
+    content_md:
+      typeof raw.markdown_content === 'string'
+        ? raw.markdown_content
+        : typeof raw.content_md === 'string'
+          ? raw.content_md
+          : ''
+  };
+}
+
+export function adaptBackendArtifactsList(raw: Record<string, unknown>): NotebookArtifactsListView {
+  const listRaw = Array.isArray(raw.items)
+    ? raw.items
+    : Array.isArray(raw.artifacts)
+      ? raw.artifacts
+      : [];
+  const artifacts = listRaw
+    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+    .map(normalizeArtifactSummaryObj);
+  return {
+    ok: raw.ok !== false,
+    artifacts,
+    total: typeof raw.total === 'number' ? raw.total : artifacts.length,
+    error: typeof raw.error === 'string' ? raw.error : undefined
+  };
+}
+
+export function adaptBackendArtifactDetail(
+  raw: Record<string, unknown>
+): NotebookArtifactDetailView {
+  const artObj =
+    raw.artifact && typeof raw.artifact === 'object'
+      ? normalizeArtifactDetailObj(raw.artifact as Record<string, unknown>)
+      : null;
+  return {
+    ok: raw.ok !== false && artObj !== null,
+    artifact: artObj,
+    error: typeof raw.error === 'string' ? raw.error : undefined
+  };
+}
+
+export function toBackendArtifactMutateBody(
+  payload: NotebookArtifactMutatePayload | Record<string, unknown>
+): Record<string, unknown> {
+  const p = payload as Record<string, unknown>;
+  const act = String(p.action ?? '');
+  if (act === 'update') {
+    return {
+      action: 'update',
+      artifact_id: p.artifact_id,
+      ...(typeof p.title === 'string' ? { title: p.title } : {}),
+      markdown_content:
+        typeof p.markdown_content === 'string'
+          ? p.markdown_content
+          : typeof p.content_md === 'string'
+            ? p.content_md
+            : ''
+    };
+  }
+  if (act === 'export' || act === 'export_md') {
+    return {
+      action: 'export_md',
+      artifact_id: p.artifact_id,
+      ...(typeof p.filename === 'string' && p.filename.trim()
+        ? { filename: p.filename.trim() }
+        : {})
+    };
+  }
+  return { ...p };
+}
+
+export function adaptBackendArtifactMutateResult(
+  raw: Record<string, unknown>
+): NotebookArtifactMutateResult {
+  const exportedPath =
+    typeof raw.path === 'string'
+      ? raw.path
+      : typeof raw.exported_path === 'string'
+        ? raw.exported_path
+        : undefined;
+  let outputDir = typeof raw.output_dir === 'string' ? raw.output_dir : undefined;
+  if (!outputDir && exportedPath) {
+    const slashIdx = Math.max(exportedPath.lastIndexOf('\\'), exportedPath.lastIndexOf('/'));
+    if (slashIdx > 0) {
+      outputDir = exportedPath.slice(0, slashIdx);
+    }
+  }
+  return {
+    ok: raw.ok !== false,
+    artifact:
+      raw.artifact && typeof raw.artifact === 'object'
+        ? normalizeArtifactDetailObj(raw.artifact as Record<string, unknown>)
+        : null,
+    exported_path: exportedPath,
+    output_dir: outputDir,
+    detail: typeof raw.detail === 'string' ? raw.detail : undefined,
+    error: typeof raw.error === 'string' ? raw.error : undefined
+  };
+}
+
+export function adaptBackendHistoryList(raw: Record<string, unknown>): NotebookHistoryView {
+  const rawItems = Array.isArray(raw.items) ? raw.items : [];
+  const items: NotebookHistoryItem[] = [];
+  for (const entry of rawItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const userText = typeof obj.user_text === 'string' ? obj.user_text : '';
+    const assistantText =
+      typeof obj.assistant_text === 'string'
+        ? obj.assistant_text
+        : typeof obj.content === 'string'
+          ? obj.content
+          : '';
+    items.push({
+      id:
+        typeof obj.turn_id === 'string' || typeof obj.turn_id === 'number'
+          ? obj.turn_id
+          : typeof obj.id === 'string' || typeof obj.id === 'number'
+            ? obj.id
+            : String(items.length + 1),
+      role: typeof obj.role === 'string' ? obj.role : 'assistant',
+      content: assistantText,
+      user_text: userText,
+      assistant_text: assistantText,
+      source: typeof obj.source === 'string' ? obj.source : 'text',
+      interrupted: Boolean(obj.interrupted),
+      created_at: typeof obj.created_at === 'number' ? obj.created_at : 0
+    });
+  }
+  return {
+    ok: raw.ok !== false,
+    items,
+    total: items.length,
+    error: typeof raw.error === 'string' ? raw.error : undefined
+  };
+}
+
+export function adaptBackendTasksView(raw: Record<string, unknown>): NotebookTasksView {
+  const bg = Array.isArray(raw.background_tasks)
+    ? (raw.background_tasks as NotebookTaskSummary[])
+    : Array.isArray(raw.tasks)
+      ? (raw.tasks as NotebookTaskSummary[])
+      : [];
+  const todos = Array.isArray(raw.todos) ? (raw.todos as NotebookTodoItem[]) : [];
+  const pomo =
+    raw.pomodoro && typeof raw.pomodoro === 'object'
+      ? (raw.pomodoro as NotebookPomodoroView)
+      : null;
+  return {
+    ok: raw.ok !== false,
+    active_count: typeof raw.active_count === 'number' ? raw.active_count : 0,
+    tasks: bg,
+    todos,
+    pomodoro: pomo,
+    error: typeof raw.error === 'string' ? raw.error : undefined
+  };
+}
+
+export function unwrapMcpProbePayload(
+  payload: McpProbePayload | Record<string, unknown>
+): Record<string, unknown> {
+  const p = payload as Record<string, unknown>;
+  if (p && p.server && typeof p.server === 'object' && !Array.isArray(p.server)) {
+    return p.server as Record<string, unknown>;
+  }
+  return p || {};
 }
 
 export type FactTopic = 'project' | 'preference' | 'habit' | 'general';
@@ -614,6 +1007,33 @@ export interface KurisuDesktopBridge {
   saveToolsSettings: (payload: Partial<ToolsSettingsData>) => Promise<ToolsSettingsView>;
   /** Open the configured notes output directory (or allowed whitelist folder) in OS File Explorer */
   openToolsFolder: (dirPath: string) => Promise<OpenToolsFolderResult>;
+  /** Open, toggle, or close the Amadeus Experiment Notebook frosted drawer window */
+  openNotebookWindow: (opts?: NotebookOpenOptions) => void;
+  toggleNotebookWindow: (opts?: NotebookOpenOptions) => void;
+  closeNotebookWindow: () => void;
+  onNotebookNavigate: (cb: (opts: NotebookOpenOptions) => void) => () => void;
+  /** Notebook REST APIs (/api/notebook/*) */
+  getNotebookArtifacts: (query?: string, limit?: number) => Promise<NotebookArtifactsListView>;
+  getNotebookArtifactDetail: (artifactId: string) => Promise<NotebookArtifactDetailView>;
+  mutateNotebookArtifact: (
+    payload: NotebookArtifactMutatePayload
+  ) => Promise<NotebookArtifactMutateResult>;
+  getNotebookHistory: (query?: string, limit?: number) => Promise<NotebookHistoryView>;
+  clearNotebookHistory: () => Promise<{ ok: boolean; error?: string }>;
+  getNotebookTasks: () => Promise<NotebookTasksView>;
+  mutateNotebookTodo: (payload: NotebookTodoMutatePayload) => Promise<NotebookTasksView>;
+  mutateNotebookPomodoro: (payload: NotebookPomodoroMutatePayload) => Promise<NotebookTasksView>;
+  /** MCP external tool dock settings & live handshake probe (/api/settings/mcp*) */
+  getMcpSettings: () => Promise<McpSettingsView>;
+  saveMcpSettings: (payload: McpSettingsSavePayload) => Promise<McpSettingsView>;
+  probeMcpServer: (payload: McpProbePayload) => Promise<McpProbeResult>;
+  /** Get/set trilingual UI & brain locale preference via /api/settings/locale */
+  getLocaleSettings: () => Promise<LocaleSettingsView>;
+  setLocalePreference: (
+    preference: LocalePreference,
+    syncBuiltinPersona?: boolean
+  ) => Promise<LocaleSettingsView>;
+  onLocaleChanged: (cb: (view: LocaleSettingsView) => void) => () => void;
   /** Report smoke-test status back to main process */
   reportSmokeStatus: (status: {
     ok: boolean;
@@ -694,5 +1114,23 @@ export const IPC_CHANNELS = {
   GET_TOOLS_SETTINGS: 'kurisu:get-tools-settings',
   SAVE_TOOLS_SETTINGS: 'kurisu:save-tools-settings',
   OPEN_TOOLS_FOLDER: 'kurisu:open-tools-folder',
+  OPEN_NOTEBOOK_WINDOW: 'kurisu:open-notebook-window',
+  TOGGLE_NOTEBOOK_WINDOW: 'kurisu:toggle-notebook-window',
+  CLOSE_NOTEBOOK_WINDOW: 'kurisu:close-notebook-window',
+  NOTEBOOK_NAVIGATE: 'kurisu:notebook-navigate',
+  GET_NOTEBOOK_ARTIFACTS: 'kurisu:get-notebook-artifacts',
+  GET_NOTEBOOK_ARTIFACT_DETAIL: 'kurisu:get-notebook-artifact-detail',
+  MUTATE_NOTEBOOK_ARTIFACT: 'kurisu:mutate-notebook-artifact',
+  GET_NOTEBOOK_HISTORY: 'kurisu:get-notebook-history',
+  CLEAR_NOTEBOOK_HISTORY: 'kurisu:clear-notebook-history',
+  GET_NOTEBOOK_TASKS: 'kurisu:get-notebook-tasks',
+  MUTATE_NOTEBOOK_TODO: 'kurisu:mutate-notebook-todo',
+  MUTATE_NOTEBOOK_POMODORO: 'kurisu:mutate-notebook-pomodoro',
+  GET_MCP_SETTINGS: 'kurisu:get-mcp-settings',
+  SAVE_MCP_SETTINGS: 'kurisu:save-mcp-settings',
+  PROBE_MCP_SERVER: 'kurisu:probe-mcp-server',
+  GET_LOCALE_SETTINGS: 'kurisu:get-locale-settings',
+  SET_LOCALE_PREFERENCE: 'kurisu:set-locale-preference',
+  LOCALE_CHANGED: 'kurisu:locale-changed',
   SMOKE_STATUS: 'kurisu:smoke-status'
 } as const;

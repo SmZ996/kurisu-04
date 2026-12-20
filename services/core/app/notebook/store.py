@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import threading
 import time
@@ -19,7 +20,21 @@ ARTIFACT_KINDS: tuple[str, ...] = (
     "clipboard_note",
     "file_organize",
     "system_report",
+    "mcp_result",
 )
+MAX_CHAT_HISTORY_ROWS = 200
+HISTORY_SOURCES: tuple[str, ...] = ("text", "voice", "proactive", "task")
+
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_MD_STRIP_RE = re.compile(r"[#*`>|_~]+")
+
+
+def markdown_to_preview(markdown_text: str, *, max_len: int = 140) -> str:
+    """Strip common Markdown syntax into a compact single-line plain-text preview."""
+    text = _MD_LINK_RE.sub(r"\1", markdown_text or "")
+    text = _MD_STRIP_RE.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:max_len]
 
 
 @dataclass(frozen=True)
@@ -34,6 +49,17 @@ class ArtifactRecord:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def to_item_dict(self) -> dict[str, Any]:
+        return {
+            "artifact_id": self.artifact_id,
+            "title": self.title,
+            "kind": self.kind,
+            "source_ref": self.source_ref,
+            "preview": markdown_to_preview(self.markdown_content),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
 
     def to_summary(self) -> dict[str, Any]:
         return {
@@ -69,7 +95,7 @@ class NotebookStore:
                 conn.row_factory = sqlite3.Row
                 conn.execute("PRAGMA journal_mode=WAL;")
                 conn.execute("PRAGMA synchronous=NORMAL;")
-                conn.execute(
+                conn.executescript(
                     """
                     CREATE TABLE IF NOT EXISTS artifacts (
                         artifact_id TEXT PRIMARY KEY,
@@ -79,7 +105,16 @@ class NotebookStore:
                         source_ref TEXT NOT NULL DEFAULT '',
                         created_at REAL NOT NULL,
                         updated_at REAL NOT NULL
-                    )
+                    );
+
+                    CREATE TABLE IF NOT EXISTS chat_history (
+                        turn_id TEXT PRIMARY KEY,
+                        source TEXT NOT NULL,
+                        user_text TEXT NOT NULL,
+                        assistant_text TEXT NOT NULL,
+                        interrupted INTEGER NOT NULL DEFAULT 0,
+                        created_at REAL NOT NULL
+                    );
                     """
                 )
                 conn.commit()
@@ -229,6 +264,96 @@ class NotebookStore:
             deleted = cur.rowcount > 0
             self._conn.commit()
             return deleted
+
+    # ------------------------------------------------------------------
+    # Recent chat history backtrace (auto-trimmed to newest 200 turns)
+    # ------------------------------------------------------------------
+
+    def record_history(
+        self,
+        *,
+        source: str,
+        user_text: str,
+        assistant_text: str,
+        interrupted: bool = False,
+        created_at: float | None = None,
+    ) -> str:
+        clean_src = source if source in HISTORY_SOURCES else "text"
+        clean_asst = (assistant_text or "").strip()
+        if not clean_asst:
+            return ""
+        clean_user = (user_text or "").strip()
+        turn_id = f"trn_{uuid.uuid4().hex[:10]}"
+        ts = round(time.time(), 3) if created_at is None else round(float(created_at), 3)
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO chat_history (
+                    turn_id, source, user_text, assistant_text, interrupted, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (turn_id, clean_src, clean_user, clean_asst, 1 if interrupted else 0, ts),
+            )
+            # Keep only the newest MAX_CHAT_HISTORY_ROWS rows.
+            cur.execute(
+                """
+                DELETE FROM chat_history
+                WHERE turn_id NOT IN (
+                    SELECT turn_id FROM chat_history ORDER BY created_at DESC, rowid DESC LIMIT ?
+                )
+                """,
+                (MAX_CHAT_HISTORY_ROWS,),
+            )
+            self._conn.commit()
+        return turn_id
+
+    def list_history(self, query: str = "", *, limit: int = 80) -> list[dict[str, Any]]:
+        q = (query or "").strip().lower()
+        capped = max(1, min(MAX_CHAT_HISTORY_ROWS, int(limit)))
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return []
+            rows = self._conn.execute(
+                """
+                SELECT turn_id, source, user_text, assistant_text, interrupted, created_at
+                FROM chat_history
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT ?
+                """,
+                (MAX_CHAT_HISTORY_ROWS if q else capped,),
+            ).fetchall()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            u_txt = str(row["user_text"])
+            a_txt = str(row["assistant_text"])
+            src = str(row["source"])
+            if q and q not in u_txt.lower() and q not in a_txt.lower() and q not in src.lower():
+                continue
+            items.append(
+                {
+                    "turn_id": str(row["turn_id"]),
+                    "source": src,
+                    "user_text": u_txt,
+                    "assistant_text": a_txt,
+                    "interrupted": bool(row["interrupted"]),
+                    "created_at": float(row["created_at"]),
+                }
+            )
+            if len(items) >= capped:
+                break
+        return items
+
+    def clear_history(self) -> int:
+        """Clear ONLY `chat_history` (never touches `artifacts` or `kurisu_memory.db`)."""
+        with self._lock:
+            if not self._has_existing_store_locked():
+                return 0
+            cur = self._conn.cursor()
+            cur.execute("DELETE FROM chat_history")
+            cleared = int(cur.rowcount or 0)
+            self._conn.commit()
+            return max(0, cleared)
 
     def close(self) -> None:
         with self._lock:

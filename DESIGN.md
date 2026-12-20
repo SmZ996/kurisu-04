@@ -178,5 +178,19 @@ e:\Makise Kurisu\
   - **工具包 ①（联网查资料与网页/本地文档速读）**：联网搜索（免 Key 搜索兜底 + 可选 Tavily/博查 API）、指定 URL 网页正文提取、本地 `PDF / Markdown / TXT / Log` 速读（经 `Slot A` 无状态浓缩后交红莉栖汇报并存为实验笔记）。
   - **工具包 ②（剪贴板/文件整理与系统小助手）**：剪贴板文本翻译/润色/提炼、本机 CPU/内存/磁盘/GPU 状态查询、指定目录文件分类归档预览与笔记写入。只读工具直接放行；一切写文件、移动归档文件或受限系统命令必须复用 `assistant.confirm_prompt` 触发顶部不抢焦点 **`[F8] 批准执行 / [F9] 驳回`** 确认条。
 
-### 6.3 「Amadeus 实验笔记与对话历史」轻量抽屉（Phase 7）
-- 新增独立按需唤出子窗 `notebookWindow`（快捷键 `Ctrl+Alt+N` / 托盘菜单 / 气泡产物角标唤出；主窗严保 `focusable: false`），通过 `/api/notebook/*` 提供三页签：**① 实验产物（Artifacts Markdown 阅读、一键复制与导出 `.md`）**、**② 近期对话与语音转写回溯**、**③ 后台任务进度、番茄钟与待办直接勾选看板**。
+### 6.3 「Amadeus 实验笔记与对话历史」轻量抽屉与安全 MCP 外部工具扩展坞（Phase 7）
+- **Amadeus 实验笔记毛玻璃抽屉（`notebookWindow`）**：新增独立按需唤出子窗 `notebookWindow`（快捷键 `Ctrl+Alt+N` / 托盘菜单 / 气泡产物角标唤出；主窗严保 `focusable: false`），通过 `/api/notebook/*` 提供三页签：**① 实验产物（Artifacts Markdown 阅读、一键复制与导出 `.md`）**、**② 近期对话与语音转写回溯（含打断标注）**、**③ 后台任务进度、番茄钟与待办直接勾选看板**。
+- **轻量安全 MCP 外部工具扩展坞（`app/mcp/`）**：基于零新增重编译依赖的标准 JSON-RPC 2.0 协议实现 `stdio` 本地无黑窗子进程（`CREATE_NO_WINDOW` + `shutil.which` 解析 `.cmd` + 私有密钥环境变量隔离）与 `http`（Streamable HTTP JSON-RPC）双传输客户端；动态发现的工具以 `mcp__<server_id>__<tool_name>` 命名空间挂载入 `Slot D`，每个 MCP 服务独立配置 **`require_confirm` 安全策略**（只读插件免批直通；有副作用插件默认走 `BackgroundTaskRunner` + 顶部 `[F8] 批准 / [F9] 驳回` 琥珀金审批条并将执行结果沉淀入实验笔记库），并在设置中心 **Tab 5** 提供可视化管理与 Claude/Cursor 标准 `mcpServers` JSON 一键导入（外部重型编程 CLI 源码改写仍明确不纳入）。
+
+### 6.4 全栈三语国际化架构（`zh-CN / en / ja` + 恒定日语原声，Phase 8）
+- **单仓库三语一体与零重启热切换**：
+  - `[app].locale` 支持 `"auto" | "zh-CN" | "en" | "ja"`（首次运行 `"auto"` 按操作系统语言自动解析：`zh* -> zh-CN`、`ja* -> ja`、其余 `-> en`）；通过 `GET / POST /api/settings/locale` 同步前后端并在系统托盘与设置中心顶栏提供一键实时热切换，零修改 `shared/ws-protocol.schema.json`。
+- **恒定牧濑红莉栖日语原声 + 三语自适应气泡管线**：
+  - 无论界面切至何种语言，`[tts].voice_language` 默认保持 `"ja"`（红莉栖始终说地道日语驱动口型）：
+    1. **`zh-CN`**：沿用 `[ja:日语原声]中文字幕` 双轨协议；
+    2. **`en`（Subbed Anime 体验）**：切换为 `[ja:日语原声]Natural English subtitle` 双轨协议，漏标时经假名硬门禁拦截并由 `fast_gate` 自动补译为日语再送 TTS，严防日式声线硬念散装英语；
+    3. **`ja`（原生态零损耗单轨）**：直接关闭双轨 `[ja:...]` 提示词，大模型输出一遍地道日语同时用于气泡展示与 TTS 合成（省 50% Token、零翻译延迟；若模型惯性输出 `[ja:...]` 且外层为空则自动回填防空白气泡）。
+- **母语级三语人设库、工具唤醒、跨语种防回声与三语文档**：
+  - `config/persona.default.json` 内置中/英/日共 6 套母语级精调预设（`kurisu_amadeus_{default,en,ja}` 与 `kurisu_midnight_lab{,_en,_ja}`），切换语言时自动联动对应语种官方预设（不覆盖用户自建预设）；
+  - 扩容 `_TOOL_INTENT_RE` 覆盖中/英/日自然口语工具唤醒；`EchoGuard` 同时登记气泡字幕与实际播出的日语 `voice_line`，确保任何界面语言下外放日语原声均不触发自我回声；记忆提炼（`Slot E`）与后台速读/笔记产物跟随当前语言生成；
+  - 仓库根目录采用国际开源门面：默认 `README.md` 为 English，顶部与 `README.zh-CN.md`、`README.ja.md` 双向互跳。

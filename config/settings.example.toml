@@ -1,6 +1,11 @@
 # Kurisu 04 Desktop Assistant - Example Configuration
 # Copy this file to `config/settings.toml` (git-ignored) and fill in your API keys / local paths.
 
+[app]
+# UI & subtitle language: "auto" (follow OS locale) | "zh-CN" | "en" | "ja"
+# Note: changing `[app].locale` NEVER changes `[tts].voice_language` (Japanese voice stays default).
+locale = "auto"
+
 [server]
 host = "127.0.0.1"
 port = 18765
@@ -30,6 +35,7 @@ toggle_input = "Alt+Space"
 confirm_yes = "F8"
 confirm_no = "F9"
 restore_assistant = "Ctrl+Alt+K"
+toggle_notebook = "Ctrl+Alt+N"
 
 [models.providers.deepseek]
 kind = "openai_compatible"
@@ -319,3 +325,8 @@ notes_output_dir = "data/notes"
 allowed_organize_dirs = []
 # Mandatory [F8/F9] confirm prompt before writing notes or moving files
 require_confirm_for_writes = true
+
+[mcp]
+# v2.0 Phase 7: Lightweight safe JSON-RPC 2.0 MCP client dock (stdio / Streamable HTTP)
+enabled = false
+servers = []

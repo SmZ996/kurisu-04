@@ -10,7 +10,8 @@ export type TaskArtifactKind =
   | 'doc_summary'
   | 'clipboard_note'
   | 'file_organize'
-  | 'system_report';
+  | 'system_report'
+  | 'mcp_result';
 
 export interface BackgroundTaskItem {
   task_id: string;
@@ -50,7 +51,8 @@ const VALID_ARTIFACT_KINDS = new Set<string>([
   'doc_summary',
   'clipboard_note',
   'file_organize',
-  'system_report'
+  'system_report',
+  'mcp_result'
 ]);
 
 function parseTaskItem(raw: unknown): BackgroundTaskItem | null {

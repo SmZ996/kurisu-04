@@ -301,7 +301,11 @@ class PerceptionService:
         self.timeline.clear()
         self.changed_frames_since_send = 0
 
-        reply_text = get_companion_accept_reply(app_name, persona_store=self._persona_store())
+        reply_text = get_companion_accept_reply(
+            app_name,
+            persona_store=self._persona_store(),
+            locale=self.config.resolve_active_locale(),
+        )
         perf = await self._build_perform(
             reply_text,
             spoken_text=get_companion_accept_ja(),
@@ -352,7 +356,11 @@ class PerceptionService:
             except RuntimeError:
                 pass
 
-        reply_text = get_hibernate_goodbye_reply(app_name, persona_store=self._persona_store())
+        reply_text = get_hibernate_goodbye_reply(
+            app_name,
+            persona_store=self._persona_store(),
+            locale=self.config.resolve_active_locale(),
+        )
         perf = await self._build_perform(
             reply_text,
             spoken_text=get_hibernate_goodbye_ja(),
@@ -537,7 +545,9 @@ class PerceptionService:
                 if prev_mode == "companion_game":
                     self._switch_embedding_for_game(False)
                     welcome = get_companion_exit_reply(
-                        app_label, persona_store=self._persona_store()
+                        app_label,
+                        persona_store=self._persona_store(),
+                        locale=self.config.resolve_active_locale(),
                     )
                     await self._emit(
                         AssistantStateMessage(
@@ -556,7 +566,11 @@ class PerceptionService:
                     )
                     return {"action": "companion_exited", "app_name": app_label}
 
-                welcome = get_welcome_back_reply(app_label, persona_store=self._persona_store())
+                welcome = get_welcome_back_reply(
+                    app_label,
+                    persona_store=self._persona_store(),
+                    locale=self.config.resolve_active_locale(),
+                )
                 await self._emit(
                     WindowControlMessage(
                         id=_new_id("srv"),
@@ -640,6 +654,9 @@ class PerceptionService:
             pid=trigger.pid,
             created_at=now,
         )
+        loc = self.config.resolve_active_locale()
+        yes_lbl = "[F8] Watch together" if loc == "en" else ("[F8] 一緒に見る" if loc == "ja" else "[F8] 一起玩")
+        no_lbl = "[F9] Rest quietly" if loc == "en" else ("[F9] 少し休む" if loc == "ja" else "[F9] 先去休息")
         prompt_msg = AssistantConfirmPromptMessage(
             id=_new_id("srv"),
             ts=_now(),
@@ -647,8 +664,8 @@ class PerceptionService:
                 prompt_id=prompt_id,
                 app_name=trigger.app_name,
                 text=question,
-                yes_label="[F8] 一起玩",
-                no_label="[F9] 先去休息",
+                yes_label=yes_lbl,
+                no_label=no_lbl,
                 timeout_sec=timeout_sec,
                 default_choice=default_choice,
             ),
@@ -769,7 +786,11 @@ class PerceptionService:
 
         if prev_mode == "companion_game":
             self._switch_embedding_for_game(False)
-            text = get_companion_exit_reply(app_label, persona_store=self._persona_store())
+            text = get_companion_exit_reply(
+                app_label,
+                persona_store=self._persona_store(),
+                locale=self.config.resolve_active_locale(),
+            )
             await self._emit(
                 AssistantStateMessage(
                     id=_new_id("srv"),
@@ -788,7 +809,11 @@ class PerceptionService:
             return {"ok": True, "mode": "idle", "changed": True, "previous_mode": prev_mode}
 
         if prev_mode == "hibernated":
-            text = get_welcome_back_reply(app_label, persona_store=self._persona_store())
+            text = get_welcome_back_reply(
+                app_label,
+                persona_store=self._persona_store(),
+                locale=self.config.resolve_active_locale(),
+            )
             await self._emit(
                 WindowControlMessage(
                     id=_new_id("srv"),

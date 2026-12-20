@@ -30,14 +30,10 @@ def _now() -> float:
     return round(time.time(), 3)
 
 
-def build_touch_responses(msg: UserTouchMessage) -> list[OutboundMessage]:
-    area = msg.payload.area
-    if area == "head_pat":
-        expression, motion, text = "soft", "Pleased", "……哼，别随便摸我的头啊。不过看在你还算老实的份上。"
-    elif area == "nose_boop":
-        expression, motion, text = "flustered", "startle", "喂、突然戳鼻子干什么！我又不是实验室的按钮。"
-    else:  # body_tap
-        expression, motion, text = "annoyed", "tilt", "有话就直说，一直戳屏幕边缘是想测我的碰撞框吗？"
+def build_touch_responses(msg: UserTouchMessage, *, locale: str = "zh-CN") -> list[OutboundMessage]:
+    from app.prompts.kurisu import get_touch_reply_spec
+
+    expression, motion, text, _spoken_ja = get_touch_reply_spec(msg.payload.area, locale=locale)
 
     return [
         AssistantPerformMessage(

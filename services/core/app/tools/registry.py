@@ -297,6 +297,7 @@ def build_productivity_tool_registry(
                 max_pages=int(args.get("max_pages", 20)),
                 condense_fn=condense_fn,
                 on_progress=progress,
+                locale=config.resolve_active_locale(),
             )
             art = notebook.save_artifact(
                 title=res["title"],

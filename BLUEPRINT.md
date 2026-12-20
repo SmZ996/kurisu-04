@@ -231,7 +231,7 @@ flowchart LR
 
 ## 3. `v2.0` 扩展阶段执行清单与工单边界（Phase 5 ~ Phase 7）
 
-> **版本基线与洁净室红线**：基于 `v1.0.0`（Tag `v1.0.0`）演进；对标参考 `Shiny Colors` 与 `Code-Amadeus` 时**严禁复制任何 GPL/AGPL 源码或提示词**；外部编程 CLI 与 MCP 扩展明确不纳入 `v2.0`。
+> **版本基线与洁净室红线**：基于 `v1.0.0`（Tag `v1.0.0`）演进；对标参考 `Shiny Colors` 与 `Code-Amadeus` 时**严禁复制任何 GPL/AGPL 源码或提示词**；轻量安全 MCP 外部工具扩展坞纳入 `Phase 7`，重型外部编程 CLI 源码改写明确不纳入 `v2.0`。
 
 ### Phase 5：外放抗干扰全双工听觉与开口打断系统（STT）
 
@@ -298,14 +298,62 @@ flowchart LR
 
 ---
 
-### Phase 7：「Amadeus 实验笔记与对话历史」轻量毛玻璃抽屉（③）
+### Phase 7：「Amadeus 实验笔记与对话历史」轻量毛玻璃抽屉（③）+ 轻量安全 MCP 外部工具扩展坞（④）
 
-#### `WP-7.1` 后端实验笔记（Artifacts）、对话历史回溯与任务待办聚合 API
+#### `WP-7.1` 后端 `/api/notebook/*` 实验笔记/对话回溯/待办聚合 API + 标准 JSON-RPC `stdio`/`http` 安全 MCP 客户端扩展坞
 - **推荐分配**：**氦基米（Gemini Helium）**（可与 `WP-7.2` 并行）
-- **允许写入路径**：`services/core/app/**`、`services/core/tests/**`、`NEXT.md`
-- **具体任务**：提供 `/api/notebook/artifacts`（实验简报/文档速读/归档报告的查询、全文检索、编辑、删除与本地 `.md` 导出）、`/api/notebook/history`（近期文字与语音对话流水查询，标注是否被中途打断）、`/api/notebook/tasks`（后台任务实时状态 + 番茄钟剩余时间 + 待办清单直接勾选完成/新增/删除）。
+- **允许写入路径**：`services/core/app/**`、`config/settings.example.toml`、`services/core/tests/**`
+- **具体任务**：
+  1. **实验笔记与历史聚合 REST**：提供 `/api/notebook/artifacts*`（查询、全文检索、编辑、删除与本地 `.md` 安全导出）、`/api/notebook/history*`（近期文字/语音/看屏/后台任务对话流水查询，标注 `interrupted` 中途打断）、`/api/notebook/tasks` 与 `/api/notebook/todos/mutate` & `/api/notebook/pomodoro/mutate`。
+  2. **零新增依赖标准 MCP 客户端扩展坞（`services/core/app/mcp/`）**：实现 JSON-RPC 2.0 `initialize -> notifications/initialized -> tools/list -> tools/call`，支持 `stdio`（Windows `CREATE_NO_WINDOW` 零黑窗、`shutil.which` 兼容 `npx/uvx.cmd`、隔离宿主密钥环境变量、退出清理子进程）与 `http`（Streamable HTTP POST + 可选 `headers` 与 `Mcp-Session-Id`）；工具按 `mcp__<server_id>__<tool_name>` 动态挂载至 `Slot D` 并联动意图唤醒；支持单服务 `require_confirm` 分级（`false` 只读直通，`true` 默认走 `BackgroundTaskRunner` + `[F8/F9]` `ToolApprovalGate` 审批并存入 `NotebookStore`）；提供 `/api/settings/mcp` 与 `/api/settings/mcp/probe`（敏感 `env`/`headers` 脱敏回显）。
 
-#### `WP-7.2` 前端「Amadeus 实验笔记」独立毛玻璃抽屉子窗 + `v2.0` 全栈终验封板
+#### `WP-7.2` 前端「Amadeus 实验笔记」独立毛玻璃抽屉子窗 + Tab 5 MCP 扩展坞可视化管理面板（含一键导入 `mcpServers` JSON）
 - **推荐分配**：**氖基米（Gemini 4 Neon）**（可与 `WP-7.1` 并行）→ **碳基米 + 驾驶员 `v2.0` 终验**
-- **允许写入路径**：`apps/desktop/**`、`NEXT.md`
-- **具体任务**：创建按需滑出的无边框毛玻璃侧边抽屉子窗 `notebookWindow`（快捷键 `Ctrl+Alt+N` / 托盘「Amadeus 实验笔记…」/ 点击气泡新产物角标打开；主窗严保 `focusable: false`，子窗接入 `clean_frameless_gdi` 零白条清零），实现 **① 实验产物页（Markdown 干净渲染 + 一键复制 + 导出 `.md`）**、**② 近期对话回溯页**、**③ 任务与待办日程看板**。
+- **允许写入路径**：`apps/desktop/**`
+- **具体任务**：
+  1. **独立毛玻璃侧边抽屉 `notebookWindow`**：快捷键 `Ctrl+Alt+N` / 托盘「Amadeus 实验笔记与历史…」/ 点击气泡新产物角标打开（主窗严保 `focusable: false`，子窗接入 `scrubFramelessWindowGdi` 零白条清零），实现 **① 实验笔记页（纯 DOM 防 XSS Markdown 渲染 + 一键复制 + 编辑 + 导出 `.md`）**、**② 近期对话回溯页（含来源芯片与 `⚡ 中途打断` 标记）**、**③ 日程与任务看板（后台任务 + 番茄钟启停 + 待办勾选增删）**。
+  2. **设置中心 Tab 5「MCP 外部工具扩展坞」分区**：支持 MCP 总开关、增删改 `stdio` / `http` MCP 服务卡片、单服务启用开关与 `调用前需 [F8/F9] 审批` 开关、**一键粘贴标准 `mcpServers` JSON 解析导入**，以及「测试连接 / 刷新工具列表」实时展示已挂载工具芯片。
+
+---
+
+### Phase 8：全栈三语国际化（`zh-CN / en / ja` + 恒定牧濑红莉栖日语原声 + 国际开源三语门面）
+
+#### `WP-8.1` 后端三语大脑、母语级中/英/日人设库、恒定日语原声三语字幕管线、工具意图与跨语种防回声加固
+- **推荐分配**：**氦基米（Gemini Helium）**（与 `WP-8.2` 严格物理隔离并行）
+- **审核验收**：**碳基米（Gemini 4 Carbon）**
+- **允许写入路径**：`services/core/**`、`config/settings.example.toml`、`config/persona.default.json`（**严禁改动 `apps/desktop/**`、`README*.md`、`shared/ws-protocol.schema.json` 或私有 `config/settings.toml` / `config/persona.custom.json`**）
+- **锁定契约与具体任务**：
+  1. **全局语言配置与 `/api/settings/locale` 端点**：
+     - `config/settings.example.toml` 新增 `[app]` 节 `locale = "auto"`（允许值：`"auto" | "zh-CN" | "en" | "ja"`）；`config.py` 提供 `get_locale_preference()` 与 `resolve_active_locale()`（`"auto"` 检测系统语言：`zh* -> "zh-CN"`、`ja* -> "ja"`、其余 `-> "en"`）；`/health` 新增只读 `"locale"` 字段。
+     - 新增 `GET /api/settings/locale` 与 `POST /api/settings/locale`（请求体 `{ "preference": "auto" | "zh-CN" | "en" | "ja", "sync_builtin_persona": true }`，兼容 `"locale"` 别名键），均返回固定契约：`{ "ok": true, "preference": "...", "locale": "zh-CN" | "en" | "ja", "active_preset_id": "..." }`；切换语言时**绝不改动 `[tts].voice_language`**（默认始终保持 `"ja"`）。
+  2. **6 套母语级官方人设预设与智能联动（`config/persona.default.json` + `persona_store.py`）**：
+     - `PersonaPreset` 新增可选字段 `locale: str = "zh-CN"`；在 `config/persona.default.json` 中内置 6 套母语级官方精调预设（拒绝生硬机翻，还原各语区《命运石之门》地道口吻）：
+       - `zh-CN`：`kurisu_amadeus_default`、`kurisu_midnight_lab`（保留现有精调文本）
+       - `en`：`kurisu_amadeus_en`（*Makise Kurisu · Amadeus (Official)*，地道英文毒舌学者 + `@channel` / *Assistant / Christina / Dr Pepper* 语感，气泡 `15~45 words`）、`kurisu_midnight_lab_en`（*Makise Kurisu · Midnight Lab*）
+       - `ja`：`kurisu_amadeus_ja`（*牧瀬紅莉栖・Amadeus（公式）*，原作女性研究者口吻「〜わ」「〜でしょ」「〜じゃない」「ちょっと、助手って呼ばないでよ！」，气泡 `40~130 文字`）、`kurisu_midnight_lab_ja`（*牧瀬紅莉栖・深夜のラボ*）
+     - 当 `POST /api/settings/locale` 且 `sync_builtin_persona=True`（或首次按系统语言自动激活且用户尚未在 `persona.custom.json` 中选定自建 `builtin=False` 预设）时，自动将当前官方预设无感切换为目标语言的同系预设（`amadeus <-> amadeus_{en,ja}`，`midnight_lab <-> midnight_lab_{en,ja}`）。
+  3. **恒定日语原声 + 三语自适应字幕流式管线（`persona_store.py` + `kurisu.py` + `orchestrator.py`）**：
+     - 当 `voice_language == "ja"` 时按当前 `locale` 三路自适应：
+       - `zh-CN`：挂载 `JAPANESE_VOICE_DUAL_TRACK_BLOCK`（`[ja:日语原声]中文字幕`）；
+       - `en`：挂载 `JAPANESE_VOICE_ENGLISH_SUB_BLOCK`（`[ja:Authentic Japanese spoken line]Natural English bubble subtitle`；若模型漏写 `[ja:...]`，`_is_valid_japanese_voice_line` 自动拦截纯英文并经 `fast_gate` `_translate_line_to_kurisu_ja` 补译成日语再送 TTS）；
+       - `ja`：**不挂载 `[ja:...]` 双轨块**（改为单轨日语自然口语指引，直接输出一遍日语供气泡与 TTS 共用，省一半 Token 且零补译延迟；并在 `orchestrator.py` 加安全兜底：若 `locale == "ja"` 时某模型仍惯性输出 `[ja:日本語]` 且外层 `chunk.text` 为空，自动用 `chunk.spoken_text` 回填气泡正文防止空白气泡）。
+  4. **全链路提示词、固定台词、三语工具意图唤醒与跨语种外放防回声**：
+     - `kurisu.py`（5 槽位提示词、主动看屏提示词、全屏确认询问、后台任务完成汇报）、`archivist.py`（`Slot E` 记忆提炼输出语言跟随 `locale`）、`practical.py`（网页/文档速读纪要与目录整理报告语言跟随 `locale`）、`approval.py`（`[F8/F9]` 按钮文案与进度提示三语化）、`perception/service.py` 与 `server.py`（陪玩开场/退出、休眠告别、游戏结束欢迎回来、番茄钟提醒、触摸反馈等固定台词：气泡文案按 `zh-CN / en / ja` 三语输出，语音始终配地道日语 `spoken_text`）；
+     - `orchestrator.py` 扩容 `_TOOL_INTENT_RE` 覆盖中/英/日自然口语工具触发词（英文 `pomodoro / timer / remind / todo / what time / search / summarize / read file / clipboard / system status / lab note / save note / organize folder`；日文 `ポモドーロ / タイマー / リマインド / タスク / やること / 何時 / 検索 / 調べて / 要約 / 読んで / クリップボード / システム状態 / ノート / メモ / 実験ノート / フォルダ整理`）；
+     - `server.py` + `stt/providers.py`：`active_router.on_voice_line_emitted` 将红莉栖实际念出口的日语 `voice_line` 连同气泡字幕一并写入 `EchoGuard.record_assistant_line`，确保英文/中文界面下外放日语原声同样 100% 免疫回声自触发；Soniox 热词补齐英/日/中角色词条。
+
+#### `WP-8.2` 前端五窗口 + 托盘零重启三语热切换（`zh-CN / en / ja`）+ 国际开源三语 `v2.0` 文档体系
+- **推荐分配**：**氖基米（Gemini 4 Neon）**（与 `WP-8.1` 严格物理隔离并行）
+- **审核验收**：**碳基米 + 驾驶员终验**
+- **允许写入路径**：`apps/desktop/**`、`README.md`、`README.zh-CN.md`、`README.ja.md`（**严禁改动 `services/core/**`、`config/**`、`shared/ws-protocol.schema.json`、`win32MouseBridge.ts` 核心点击/拖拽逻辑与 `mainWindow` 的 `focusable: false`**）
+- **锁定契约与具体任务**：
+  1. **强类型三语字典与系统语言自动解析（`apps/desktop/src/shared/i18n.ts`）**：
+     - 定义 `SupportedLocale = 'zh-CN' | 'en' | 'ja'` 与 `LocalePreference = 'auto' | SupportedLocale`，提供编译期键值对齐的三语字典与 `resolveSystemLocale(osLocale)`（`zh* -> 'zh-CN'`、`ja* -> 'ja'`、其余 `-> 'en'`）。
+     - `DesktopStateSnapshot` 新增 `locale: SupportedLocale` 与 `localePreference: LocalePreference`；主进程启动先读 `settings.toml` `[app].locale`（结合 `app.getLocale()` 本地解析保证离线/`--smoke-test` 秒可用），连接后端后与 `GET / POST /api/settings/locale` 同步。
+  2. **双入口一键热切换（系统托盘 + 设置中心顶栏）与全窗口实时刷新（免重启）**：
+     - **系统托盘（`tray.ts`）**：新增 `🌐 Language / 语言 / 言語` 单选子菜单（`Auto` / `简体中文` / `English` / `日本語`），切换后托盘全部菜单项当场重绘为目标语言；
+     - **设置中心顶栏（`settings.html` + `settingsMain.ts`）**：标题栏右上角关闭按钮旁新增简洁优雅的语言切换器，海外玩家一打开设置就能一眼看到并一键切换；切换后自动调用 `POST /api/settings/locale`（`{ preference, sync_builtin_persona: true }`），就地刷新五标签全部文案并重新拉取 Tab 1 人设视图（展示联动切换后的英文/日文红莉栖预设）；在 Tab 3 STT 区当界面为 `en` 或 `ja` 时给出贴心引擎推荐提示（推荐 `Soniox` 或本地离线 `Whisper / SenseVoice`）；
+     - **其余全部窗口同步三语化**：主窗 `ConfirmBar`（记住偏好文案与默认角标）、`SttCapsule`、`TaskBadge`、`MockDebugPanel`；`inputWindow`（占位符、截图/剪贴板/语音/发送按钮与附件提示）；`snipWindow`（框选提示条）；`notebookWindow`（实验产物/对话回溯/日程与任务三页签、来源徽章、检索框与操作按钮）。
+  3. **GitHub 国际开源三语 `v2.0` 文档门面（`README.md`、`README.zh-CN.md`、`README.ja.md`）**：
+     - 默认主页 `README.md` 采用地道 **English**（面向全球开源社区与原模型创作者 `@linaqruf_`），首行置顶语言导航 `🌐 **English** | [简体中文](./README.zh-CN.md) | [日本語](./README.ja.md)`；
+     - 同步编写完整的 `README.zh-CN.md`（简体中文）与 `README.ja.md`（自然地道日语技术与作品术语，杜绝生硬机翻）；三份文档均全面覆盖 **Kurisu 04 v2.0** 全部特性（4K Cubism 5 无焦点穿透桌宠、5 槽位大脑、4 层 `bge-m3` 记忆与可视化纠偏、恒定日语原声 + 三语自适应字幕口型、Chromium AEC3 外放抗干扰语音与开口即打断、零落盘主动看屏与全屏游戏陪玩、后台联网/文档速读与 `[F8/F9]` 安全护栏、`Ctrl+Alt+N` 实验笔记抽屉、安全 MCP 扩展坞及 `@linaqruf_ × Astra` 非商用署名）。

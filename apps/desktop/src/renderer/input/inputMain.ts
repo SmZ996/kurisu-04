@@ -7,6 +7,7 @@ import {
   type PendingAttachment
 } from '../../shared/attachments';
 import type { KurisuDesktopBridge } from '../../shared/ipc';
+import { t, type SupportedLocale } from '../../shared/i18n';
 
 declare global {
   interface Window {
@@ -28,10 +29,36 @@ function initInputWindow(): void {
   const btnCloseInput = document.getElementById('btn-close-input') as HTMLButtonElement | null;
   const btnCancelInput = document.getElementById('btn-cancel-input') as HTMLButtonElement | null;
   const statusHintEl = document.getElementById('status-hint') as HTMLSpanElement;
+  const gripEl = document.querySelector('.input-drag-grip') as HTMLSpanElement | null;
 
+  let currentLocale: SupportedLocale = 'zh-CN';
   let attachments: PendingAttachment[] = [];
   let hintTimer: number | null = null;
   let pasteSeq = 0;
+
+  function applyLocale(locale: SupportedLocale): void {
+    currentLocale = locale;
+    if (gripEl) {
+      gripEl.textContent = t(locale, 'input.grip');
+      gripEl.title = t(locale, 'input.gripTitle');
+    }
+    if (btnCloseInput) btnCloseInput.title = t(locale, 'input.closeTitle');
+    textarea.placeholder = t(locale, 'input.placeholder');
+    if (btnMicPtt) {
+      btnMicPtt.textContent = t(locale, 'input.pttBtn');
+      btnMicPtt.title = t(locale, 'input.pttTitle');
+    }
+    btnScreenshot.textContent = t(locale, 'input.screenshot');
+    btnClipboard.textContent = t(locale, 'input.clipboard');
+    if (btnCancelInput) btnCancelInput.textContent = t(locale, 'input.cancel');
+    btnSend.textContent = t(locale, 'input.send');
+    renderAttachments();
+  }
+
+  if (desktop) {
+    void desktop.getLocaleSettings().then((v) => applyLocale(v.locale));
+    desktop.onLocaleChanged((v) => applyLocale(v.locale));
+  }
 
   function showHint(text: string): void {
     statusHintEl.textContent = text;
@@ -97,7 +124,7 @@ function initInputWindow(): void {
       removeBtn.type = 'button';
       removeBtn.className = 'att-remove';
       removeBtn.textContent = '×';
-      removeBtn.title = '移除附件';
+      removeBtn.title = t(currentLocale, 'input.removeAttach');
       removeBtn.addEventListener('click', () => {
         attachments = attachments.filter((item) => item.uid !== att.uid);
         renderAttachments();

@@ -1,11 +1,13 @@
 import type { TaskArtifactKind, TasksSnapshotMessage } from '../net/tasksWsClient';
+import { t, type I18nKey, type SupportedLocale } from '../../shared/i18n';
 
-const ARTIFACT_KIND_LABELS: Record<TaskArtifactKind, string> = {
-  web_research: '简报',
-  doc_summary: '摘要',
-  clipboard_note: '笔记',
-  file_organize: '整理记录',
-  system_report: '报告'
+const ARTIFACT_KIND_KEYS: Record<TaskArtifactKind, I18nKey> = {
+  web_research: 'task.kind.web_research',
+  doc_summary: 'task.kind.doc_summary',
+  clipboard_note: 'task.kind.clipboard_note',
+  file_organize: 'task.kind.file_organize',
+  system_report: 'task.kind.system_report',
+  mcp_result: 'task.kind.mcp_result'
 };
 
 export interface TaskBadgeOptions {
@@ -19,6 +21,7 @@ export class TaskBadge {
   private readonly textEl: HTMLSpanElement;
   private readonly onArtifactClick?: (artifactId: string) => void;
   private readonly artifactDisplayMs: number;
+  private locale: SupportedLocale = 'zh-CN';
 
   private initialized = false;
   private lastArtifactId: string | null = null;
@@ -53,6 +56,10 @@ export class TaskBadge {
     parent.appendChild(this.root);
   }
 
+  setLocale(locale: SupportedLocale): void {
+    this.locale = locale;
+  }
+
   updateSnapshot(snapshot: TasksSnapshotMessage, nowSec = Date.now() / 1000): void {
     const firstSnapshot = !this.initialized;
     this.initialized = true;
@@ -64,9 +71,16 @@ export class TaskBadge {
         snapshot.tasks.find((t) => t.status === 'running' || t.status === 'awaiting_confirm') ??
         snapshot.tasks[0];
       const baseText = activeTask
-        ? (activeTask.progress_text || activeTask.title || '正在执行后台任务…').trim()
-        : '正在执行后台任务…';
-      const suffix = snapshot.active_count > 1 ? `（共 ${snapshot.active_count} 项）` : '';
+        ? (
+            activeTask.progress_text ||
+            activeTask.title ||
+            t(this.locale, 'task.runningFallback')
+          ).trim()
+        : t(this.locale, 'task.runningFallback');
+      const suffix =
+        snapshot.active_count > 1
+          ? t(this.locale, 'task.countSuffix', { count: snapshot.active_count })
+          : '';
 
       this.mode = 'running';
       this.iconEl.textContent = '⚙️';
@@ -85,12 +99,16 @@ export class TaskBadge {
       // Avoid popping a stale historical artifact right on initial WS connect
       const ageSec = artifact.created_at > 0 ? Math.abs(nowSec - artifact.created_at) : 0;
       if (!firstSnapshot || ageSec <= 15) {
-        const kindLabel = ARTIFACT_KIND_LABELS[artifact.kind] ?? '产物';
-        const title = artifact.title.trim() || '未命名产物';
+        const kindKey = ARTIFACT_KIND_KEYS[artifact.kind] ?? 'task.kind.default';
+        const kindLabel = t(this.locale, kindKey);
+        const title = artifact.title.trim() || t(this.locale, 'task.untitled');
         this.mode = 'artifact';
         this.activeArtifactId = artifact.artifact_id;
         this.iconEl.textContent = '📄';
-        this.textEl.textContent = `已生成${kindLabel}：${title}`;
+        this.textEl.textContent = t(this.locale, 'task.generatedPrefix', {
+          kind: kindLabel,
+          title
+        });
         this.root.classList.remove('hidden', 'running');
         this.root.classList.add('artifact');
         if (this.onArtifactClick) {

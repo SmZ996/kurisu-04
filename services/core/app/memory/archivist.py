@@ -19,7 +19,8 @@ logger = logging.getLogger("kurisu04.memory.archivist")
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
-_ARCHIVIST_SYSTEM_PROMPT = """你是桌面陪伴助手的后台记忆整理器。请阅读最近一段对话，提炼值得长期记住的信息，只输出严格 JSON（不要加解释或多余文本）：
+_ARCHIVIST_SYSTEM_PROMPTS: dict[str, str] = {
+    "zh-CN": """你是桌面陪伴助手的后台记忆整理器。请阅读最近一段对话，提炼值得长期记住的信息，只输出严格 JSON（不要加解释或多余文本）：
 {
   "episode": {
     "summary": "1～2句概括这段对话做了什么或讨论了什么",
@@ -35,7 +36,43 @@ _ARCHIVIST_SYSTEM_PROMPT = """你是桌面陪伴助手的后台记忆整理器�
 约束：
 1. 若某条画像没有用户原话证据，不要输出该条；
 2. 不要记录寒暄客套、系统报错提示或模型自己的台词；
-3. facts 与 profile_updates 允许为空数组。"""
+3. facts 与 profile_updates 允许为空数组。""",
+    "en": """You are the background memory archivist for a desktop companion. Read the recent conversation and extract information worth remembering long-term. Output strict JSON ONLY (no explanation or extra text):
+{
+  "episode": {
+    "summary": "1–2 concise English sentences summarizing what happened or was discussed",
+    "importance": 0.6
+  },
+  "facts": [
+    {"content": "One concrete, reusable fact or project status in English", "topic": "project|preference|habit|general"}
+  ],
+  "profile_updates": [
+    {"key": "short_key", "value": "preference or trait value", "evidence": "verbatim quote from the user; never guess"}
+  ]
+}
+Rules:
+1. Omit any profile update lacking verbatim evidence from the user's own words;
+2. Skip greetings, system error notices, and the assistant's own lines;
+3. `facts` and `profile_updates` may be empty arrays.""",
+    "ja": """あなたはデスクトップ相棒のバックグラウンド記憶アーカイバです。直近の会話から長期的に覚えておく価値のある情報だけを抽出し、厳密な JSON のみ出力してください（説明文は不要）：
+{
+  "episode": {
+    "summary": "この会話で何を話したか・何をしたかを 1〜2 文の日本語で要約",
+    "importance": 0.6
+  },
+  "facts": [
+    {"content": "具体的で再利用可能な事実やプロジェクト状況（日本語）", "topic": "project|preference|habit|general"}
+  ],
+  "profile_updates": [
+    {"key": "短いキー名", "value": "好みや特徴の値", "evidence": "ユーザー自身の発言からの直接引用（推測禁止）"}
+  ]
+}
+制約：
+1. ユーザー発言の根拠がない profile_updates は出力しないこと；
+2. 挨拶・エラーメッセージ・アシスタント自身の台詞は記録しないこと；
+3. facts と profile_updates は空配列でもよい。""",
+}
+_ARCHIVIST_SYSTEM_PROMPT = _ARCHIVIST_SYSTEM_PROMPTS["zh-CN"]
 
 
 def _parse_archivist_json(raw_text: str) -> dict[str, Any] | None:
@@ -125,8 +162,10 @@ class MemoryArchivist:
         if not candidates:
             raise RuntimeError("No API key configured for memory_archivist (Slot E)")
 
+        loc = self.config.resolve_active_locale()
+        sys_prompt = _ARCHIVIST_SYSTEM_PROMPTS.get(loc, _ARCHIVIST_SYSTEM_PROMPT)
         messages = [
-            ChatMessage(role="system", content=_ARCHIVIST_SYSTEM_PROMPT),
+            ChatMessage(role="system", content=sys_prompt),
             ChatMessage(role="user", content=transcript),
         ]
         last_err: Exception | None = None

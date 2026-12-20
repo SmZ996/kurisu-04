@@ -1,5 +1,6 @@
 import './snip.css';
 import type { KurisuDesktopBridge, SnipCropRect, SnipInitPayload } from '../../shared/ipc';
+import { t, type SupportedLocale } from '../../shared/i18n';
 
 declare global {
   interface Window {
@@ -10,9 +11,22 @@ declare global {
 function initSnipOverlay(): void {
   const desktop = window.kurisuDesktop;
   const canvas = document.getElementById('snip-canvas') as HTMLCanvasElement;
+  const hintEl = document.getElementById('snip-hint') as HTMLDivElement | null;
   const sizeBadge = document.getElementById('snip-size') as HTMLDivElement;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+
+  function applyLocale(locale: SupportedLocale): void {
+    document.title = t(locale, 'snip.title');
+    if (hintEl) {
+      hintEl.textContent = t(locale, 'snip.hint');
+    }
+  }
+
+  if (desktop) {
+    void desktop.getLocaleSettings().then((v) => applyLocale(v.locale));
+    desktop.onLocaleChanged((v) => applyLocale(v.locale));
+  }
 
   let bgImage: HTMLImageElement | null = null;
   let screenWidth = window.innerWidth;

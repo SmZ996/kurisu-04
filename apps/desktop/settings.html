@@ -10,13 +10,14 @@
       <div class="settings-card">
         <header class="settings-header">
           <div class="header-left">
-            <h1 class="header-title">Kurisu 04 · 助手设置中心</h1>
+            <h1 class="header-title" data-i18n="settings.title">Kurisu 04 · 助手设置中心</h1>
             <nav class="tab-nav" role="tablist">
               <button
                 id="tab-btn-persona"
                 type="button"
                 class="tab-btn active"
                 data-tab="persona"
+                data-i18n="settings.tab.persona"
                 role="tab"
               >
                 身份与人设调校
@@ -26,6 +27,7 @@
                 type="button"
                 class="tab-btn"
                 data-tab="api"
+                data-i18n="settings.tab.api"
                 role="tab"
               >
                 API 与模型分工
@@ -35,6 +37,7 @@
                 type="button"
                 class="tab-btn"
                 data-tab="audio"
+                data-i18n="settings.tab.audio"
                 role="tab"
               >
                 语音与听觉
@@ -44,6 +47,7 @@
                 type="button"
                 class="tab-btn"
                 data-tab="memory"
+                data-i18n="settings.tab.memory"
                 role="tab"
               >
                 记忆与印象
@@ -53,13 +57,35 @@
                 type="button"
                 class="tab-btn"
                 data-tab="tools"
+                data-i18n="settings.tab.tools"
                 role="tab"
               >
                 实用工具与安全
               </button>
             </nav>
           </div>
-          <button id="close-btn" type="button" class="icon-close-btn" title="关闭 (Esc)">×</button>
+          <div class="header-right">
+            <select
+              id="settings-locale-select"
+              class="header-locale-select"
+              title="Language / 语言 / 言語"
+              aria-label="Language"
+            >
+              <option value="auto">🌐 Auto</option>
+              <option value="zh-CN">简体中文</option>
+              <option value="en">English</option>
+              <option value="ja">日本語</option>
+            </select>
+            <button
+              id="close-btn"
+              type="button"
+              class="icon-close-btn"
+              title="关闭 (Esc)"
+              data-i18n-title="settings.closeTitle"
+            >
+              ×
+            </button>
+          </div>
         </header>
 
         <!-- ==================== TAB 1: 身份与人设调校 ==================== -->
@@ -686,6 +712,13 @@
               </button>
             </div>
 
+            <div id="audio-ja-voice-note" class="locale-tip-banner" data-i18n="settings.audio.jaVoiceNote">
+              语音朗读默认保持牧濑红莉栖日语原声，头顶气泡字幕自动跟随当前界面语言。
+            </div>
+            <div id="stt-cross-locale-tip" class="locale-tip-banner warn hidden" data-i18n="settings.stt.crossLocaleTip">
+              当前为非中文界面：推荐优先选用 Soniox 或本地离线服务（Whisper / SenseVoice），以获得更佳的英语 / 日语实时听写效果。
+            </div>
+
             <div class="switch-card">
               <label class="switch-row">
                 <input id="stt-enabled" type="checkbox" />
@@ -1092,15 +1125,15 @@
           <!-- 1. 联网搜索与网页速读 -->
           <section class="panel-section">
             <div class="section-head">
-              <span class="section-title">联网搜索与网页速读</span>
+              <span class="section-title" data-i18n="settings.tools.secWebSearch">联网搜索与网页速读</span>
             </div>
 
             <div class="switch-card">
               <label class="switch-row">
                 <input id="tools-web-search-enabled" type="checkbox" checked />
                 <div class="switch-copy">
-                  <span class="switch-title">允许红莉栖在需要实时资料时联网检索与阅读网页</span>
-                  <span class="switch-sub">
+                  <span class="switch-title" data-i18n="settings.tools.webSearchTitle">允许红莉栖在需要实时资料时联网检索与阅读网页</span>
+                  <span class="switch-sub" data-i18n="settings.tools.webSearchSub">
                     关闭后不会发起任何外部网页抓取或搜索请求，仅依赖本地记忆与已有知识作答。
                   </span>
                 </div>
@@ -1109,7 +1142,7 @@
 
             <div class="two-col">
               <label class="field">
-                <span class="field-label">搜索引擎</span>
+                <span class="field-label" data-i18n="settings.tools.providerLabel">搜索引擎</span>
                 <select id="tools-search-provider" class="field-select">
                   <option value="duckduckgo">DuckDuckGo 免密钥直连</option>
                   <option value="tavily">Tavily AI 搜索</option>
@@ -1117,7 +1150,7 @@
                 </select>
               </label>
               <label class="field">
-                <span class="field-label">独立网络代理（可选）</span>
+                <span class="field-label" data-i18n="settings.tools.proxyLabel">独立网络代理（可选）</span>
                 <input
                   id="tools-proxy-url"
                   type="text"
@@ -1180,15 +1213,15 @@
           <!-- 2. 本地文件与笔记安全护栏 -->
           <section class="panel-section">
             <div class="section-head">
-              <span class="section-title">本地文件与笔记安全护栏</span>
+              <span class="section-title" data-i18n="settings.tools.secGuard">本地文件与笔记安全护栏</span>
             </div>
 
             <div class="switch-card">
               <label class="switch-row">
                 <input id="tools-require-confirm-writes" type="checkbox" checked />
                 <div class="switch-copy">
-                  <span class="switch-title">写入/移动文件前必须弹出 [F8/F9] 确认条（推荐默认开启）</span>
-                  <span class="switch-sub">
+                  <span class="switch-title" data-i18n="settings.tools.confirmTitle">写入/移动文件前必须弹出 [F8/F9] 确认条（推荐默认开启）</span>
+                  <span class="switch-sub" data-i18n="settings.tools.confirmSub">
                     涉及本地写文件或整理归档目录时，先在红莉栖头顶展示目标路径与变更预览，经你按键确认后再执行。
                   </span>
                 </div>
@@ -1197,7 +1230,7 @@
 
             <div class="field">
               <div class="field-label-row">
-                <span class="field-label">默认 Markdown 实验笔记保存目录</span>
+                <span class="field-label" data-i18n="settings.tools.notesDirLabel">默认 Markdown 实验笔记保存目录</span>
                 <span class="key-saved-hint">相对 services/core 或填写绝对路径</span>
               </div>
               <div class="input-with-btn">
@@ -1208,7 +1241,7 @@
                   placeholder="data/notes"
                   spellcheck="false"
                 />
-                <button id="btn-tools-open-notes-dir" type="button" class="mini-action-btn">
+                <button id="btn-tools-open-notes-dir" type="button" class="mini-action-btn" data-i18n="settings.tools.openFolder">
                   打开文件夹
                 </button>
               </div>
@@ -1216,7 +1249,7 @@
 
             <div class="field">
               <div class="field-label-row">
-                <span class="field-label">允许红莉栖帮忙整理归档的文件夹白名单（可选收紧）</span>
+                <span class="field-label" data-i18n="settings.tools.whitelistLabel">允许红莉栖帮忙整理归档的文件夹白名单（可选收紧）</span>
                 <span class="key-saved-hint">留空=禁区外经 F8/F9 审批可整理 · 添加后=仅限白名单目录</span>
               </div>
               <div class="input-with-btn">
@@ -1227,19 +1260,67 @@
                   placeholder="输入文件夹绝对路径，例如 D:\Downloads 或 E:\Notes"
                   spellcheck="false"
                 />
-                <button id="btn-tools-add-dir" type="button" class="mini-action-btn">
+                <button id="btn-tools-add-dir" type="button" class="mini-action-btn" data-i18n="settings.tools.addDir">
                   + 添加目录
                 </button>
               </div>
               <div id="tools-allowed-dirs-list" class="tools-dir-list"></div>
             </div>
           </section>
+
+          <!-- 3. MCP 外部工具扩展坞 -->
+          <section class="panel-section">
+            <div class="section-head">
+              <span class="section-title" data-i18n="settings.mcp.secTitle">MCP 外部工具扩展坞（Obsidian / 笔记 / 本地服务插件）</span>
+              <span id="mcp-summary-badge" class="key-saved-hint">已关闭（0 后台开销）</span>
+            </div>
+
+            <div class="switch-card">
+              <label class="switch-row">
+                <input id="mcp-enabled" type="checkbox" />
+                <div class="switch-copy">
+                  <span class="switch-title" data-i18n="settings.mcp.enableTitle">启用轻量安全 MCP 外部工具扩展坞</span>
+                  <span class="switch-sub" data-i18n="settings.mcp.enableSub">
+                    默认关闭（零子进程开销）。开启后按服务单独配置 [F8/F9] 安全审批，工具自动挂载到红莉栖工具箱。
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            <details class="mcp-import-details">
+              <summary class="mcp-import-summary" data-i18n="settings.mcp.importSummary">
+                📋 粘贴 mcpServers JSON 一键导入（兼容 Claude Desktop / Cursor 配置格式）
+              </summary>
+              <div class="mcp-import-body">
+                <textarea
+                  id="mcp-import-json"
+                  class="field-textarea"
+                  rows="4"
+                  placeholder='{"mcpServers": {"obsidian": {"command": "npx", "args": ["-y", "mcp-obsidian"]}}}'
+                  spellcheck="false"
+                ></textarea>
+                <div class="mcp-import-actions">
+                  <button id="btn-mcp-import-json" type="button" class="mini-action-btn" data-i18n="settings.mcp.importBtn">
+                    解析并导入服务卡片
+                  </button>
+                </div>
+              </div>
+            </details>
+
+            <div class="mcp-toolbar">
+              <button id="btn-mcp-add-server" type="button" class="mini-action-btn" data-i18n="settings.mcp.addServer">
+                + 手动添加 MCP 服务
+              </button>
+            </div>
+
+            <div id="mcp-servers-list" class="mcp-servers-list"></div>
+          </section>
         </div>
 
         <footer class="settings-footer">
           <span id="feedback-msg" class="feedback-msg"></span>
           <div class="footer-btns">
-            <button id="cancel-btn" type="button" class="ghost-btn">关闭</button>
+            <button id="cancel-btn" type="button" class="ghost-btn" data-i18n="settings.close">关闭</button>
             <button id="save-btn" type="button" class="primary-save-btn">保存人设并立即生效</button>
           </div>
         </footer>

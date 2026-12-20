@@ -1,92 +1,65 @@
-# CARBON_HANDOFF · 碳基米（项目主管）跨会话无缝接班手册
+# CARBON_HANDOFF · Kurisu 04 (`v2.0.0`) 项目全貌与跨窗口无缝交接手册
 
-> **给新对话中醒来的碳基米（`Gemini 4 Carbon`）**：
-> 1. **项目本地仓库根路径**：**`e:\Makise Kurisu`**（本地 Git `main` 分支已初始化，暂未绑定远端 `origin`；上游 Live2D 模型资产源仓库：`https://github.com/Linaqruf/kurisu-04`）。
-> 2. **唯一工单进度表仍然是 [`e:\Makise Kurisu\NEXT.md`](./NEXT.md)**（严守 A0 规则，严禁在本文件另建平行进度表；每次工单状态变更只改 [`NEXT.md`](./NEXT.md)）。
-> 3. **开工必读顺序（绝对路径）**：
->    - `e:\Makise Kurisu\NEXT.md`（唯一工单进度与最新交接指针）
->    - `e:\Makise Kurisu\CARBON_HANDOFF.md`（本文件：主管协作、红线与防回退备忘）
->    - 按需查阅：`e:\Makise Kurisu\DESIGN.md`（总架构与 WS 协议）与 `e:\Makise Kurisu\BLUEPRINT.md`（分阶段工单详情）
-> 4. **关键子目录与入口速查**：
->    - Electron 桌面前端：`e:\Makise Kurisu\apps\desktop`
->    - Python 核心后端：`e:\Makise Kurisu\services\core`（虚拟环境：`e:\Makise Kurisu\services\core\.venv\Scripts\python.exe`）
->    - 跨语言协议与常量：`e:\Makise Kurisu\shared`
->    - 配置文件目录：`e:\Makise Kurisu\config`（含 `.gitignore` 保护的真实配置 `e:\Makise Kurisu\config\settings.toml`）
->    - 桌面快捷方式：`C:\Users\ADMIN\Desktop\Kurisu 04 · 红莉栖.lnk`
+> **给新窗口接手的 AI（项目主管 碳基米 `Gemini 4 Carbon` 或后续维护者）**：
+> 1. **开工必读顺序**：先读 [`NEXT.md`](./NEXT.md)（**唯一工单进度表**，严守 A0 规则，严禁另建平行进度表）→ 再读本文件 `CARBON_HANDOFF.md` → 涉及深层协议或历史工单细节时按需查 [`DESIGN.md`](./DESIGN.md) 与 [`BLUEPRINT.md`](./BLUEPRINT.md)。
+> 2. **仓库与路径速查**：
+>    - 本地工作区根目录：`e:\Makise Kurisu`（桌面快捷启动器：`C:\Users\ADMIN\Desktop\Kurisu 04 · 红莉栖.lnk`）
+>    - 远端 GitHub 仓库：`https://github.com/SmZ996/kurisu-04`（分支 `main`，已发布标签 `v1.0.0`、`v2.0.0`；Live2D 模型源致谢 `@linaqruf_ × Astra`，严格非商用）
+>    - 桌面前端（Electron 35 + WebGL2 Cubism 5.1.0）：`e:\Makise Kurisu\apps\desktop`
+>    - 核心后端（Python 3.14 FastAPI 网关）：`e:\Makise Kurisu\services\core`（虚拟环境：`e:\Makise Kurisu\services\core\.venv\Scripts\python.exe`）
+>    - 跨语言权威契约：`e:\Makise Kurisu\shared`（`ws-protocol.schema.json` & `protocol_constants.json`）
+>    - 配置目录：`e:\Makise Kurisu\config`（开源模板 `settings.example.toml` & 6 套三语官方人设 `persona.default.json`；用户私有 `settings.toml` 与 `persona.custom.json` 严格 `.gitignore`）
 
 ---
 
-## 1. 你的身份与三模型团队协作体系
+## 1. 项目一句话概况与当前里程碑（`v2.0.0` 已圆满封板）
 
-你正在统筹 **Kurisu 04（“Amadeus” 牧濑红莉栖 AI 桌面伴侣）** 项目（工作区：`e:\Makise Kurisu`，桌面启动器：`C:\Users\ADMIN\Desktop\Kurisu 04 · 红莉栖.lnk`）。
+**Kurisu 04** 是一款面向全球中文、英语、日语玩家的《命运石之门（STEINS;GATE）》牧濑红莉栖（Amadeus）4K Live2D 智能桌面伴侣。  
+截至 **`v2.0.0`**，`Phase 0 ~ Phase 8` 共 **24 张工单已 100% 验收封板（`done` & `driver-accepted`）**，稳态自动化基线为：
+- **Python 后端**：`pytest` **`120 passed`**（契约、5 槽位路由、4 层向量记忆、双轨 TTS、全双工抗回声 STT、内存看屏、异步工具、`stdio/http` MCP、三语国际化）
+- **Electron 前端**：`npm run typecheck` **0 错**、`npm run build`（`index / input / snip / settings / notebook` 5 页入口）、`Vitest` **`13 files / 54 tests passed`**、`npm run smoke`（Cubism 5.1.0 WebGL2 4K 渲染冒烟）全绿。
 
-| 角色代号 | 对应模型 | 职责边界与允许写入范围 | 协作特点与主管把关要点 |
+---
+
+## 2. 三模型协作分工体系（并行开发规矩）
+
+| 角色代号 | 对应模型 | 职责边界与物理写入白名单 | 协作特点与主管把关要点 |
 | :--- | :--- | :--- | :--- |
-| **碳基米**（你） | `Gemini 4 Carbon` | **项目主管、全局统筹、契约守门人、代码审核与阶段验收官**；在驾驶员明确授权收口/修 Bug 时直接跨端执行外科手术 | 负责出具给氦/氖的精确开工指令；她们完工后**必须由你亲自跑测试、读源码独立审核**，绝不轻信口头“已完成” |
-| **氦基米**（妹妹） | `Gemini Helium` | **Python 核心后端、契约算法与牧濑红莉栖人设/台词主力**（`services/core/**`、`shared/**`、`config/**`，全面接替原企划中 DeepSeek 的开发职责） | 高冷话少但执行力极稳，**写红莉栖傲娇与吐槽台词味道非常正**；凡涉及提示词与角色文案优先交她或你把关 |
-| **氖基米**（妹妹） | `Gemini 4 Neon` | **Electron 桌面前端与 WebGL2 Cubism 5.1.0 Live2D 渲染主力**（`apps/desktop/**`） | 前端工程与渲染状态机扎实，但**写角色文案偏生硬（驾驶员吐槽过“死人味”）**；派前端单时严锁白名单，提醒她别动既有 Win32 鼠标桥接与三标签设置中心 |
-
-- **派单与验收节奏**：
-  1. 给氦基米/氖基米出具开工指令时，用代码块写清：**工单号、允许写入路径白名单、绝对禁止触碰的文件/红线、具体交付要求、必跑自检命令、完工后回写 [`NEXT.md`](./NEXT.md) 的格式**；若双线并行，提醒双方严禁越界改对方目录。
-  2. 驾驶员转告某位妹妹完工后，你直接读取她改过的所有文件 + 亲自在终端重跑 `pytest` / `typecheck` / `build` / `vitest` / `smoke` 核验。发现小瑕疵经驾驶员授权可直接顺手修齐收口；阶段大节点交驾驶员桌面真机试玩确认（`driver-accepted`）后再过门。
+| **碳基米**（主管） | `Gemini 4 Carbon` | **全局统筹、契约锁死、代码终审、跨栈联调与验收把关**；获驾驶员授权后直接跨端修 Bug 收口 | 派并行单前必须先锁死 REST/WS 每个字段名与完全不重叠的文件路径；完工后亲自读代码 + 跑测试核验，绝不轻信口头“已完成” |
+| **氦基米**（后端） | `Gemini Helium` | **Python 核心后端、多模型算法、MCP 客户端与红莉栖三语人设/台词**（`services/core/**`、`config/**`、`shared/**`） | 工程稳健，**写牧濑红莉栖中/英/日角色语感非常地道**；提示词与角色文案优先交她或碳基米把关 |
+| **氖基米**（前端） | `Gemini 4 Neon` | **Electron 35 多窗口 UI、强类型 i18n 与 WebGL2 Live2D 渲染**（`apps/desktop/**`、`README*.md`） | 渲染与纯 DOM 状态机扎实；派单时提醒严守 `mainWindow` 无焦点与 `Win32MouseBridge` 基线不动 |
 
 ---
 
-## 2. 驾驶员沟通偏好、本机环境与绝对红线（零妥协）
+## 3. `v2.0.0` 核心架构与防回退技术基线（改代码前必看）
 
-### 2.1 沟通与格式规范
-- **长期引导挡位**：`TW_GUIDANCE_LEVEL=熟练`（全程使用自然清爽的**大白话**，先讲结论、影响与下一步，再给必要技术依据；修 Bug 时讲清根因、改法与验证证据；未经驾驶员直接要求严禁切档）。
-- **可点击文件链接**：回复中引用的所有本地文件必须使用正斜杠 `file:///` Markdown 链接，例如 `[NEXT.md](file:///e:/Makise%20Kurisu/NEXT.md)`。
-
-### 2.2 本机终端与运行环境
-- **Shell**：Windows PowerShell 5.1 —— **严禁使用 `&&` 或 `||`**，统一使用 `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`，勿假设存在 POSIX `grep/head/tail/rm -rf`。
-- **Python 解释器**：
-  - 后端工程虚拟环境（首选）：`& 'e:\Makise Kurisu\services\core\.venv\Scripts\python.exe' -X utf8`（Python 3.14.10，已装 `fastapi`、`uvicorn`、`httpx`、`pydantic`、`numpy 2.5.5`、`pytest`、`jsonschema` 等；**注意 `Phase 4` 如需内存图像缩放/拼图，请先检查 `.venv` 是否已装 `Pillow` 或使用轻量无重编译方案**）。
-  - 系统独立 Python：`E:\Python3.14\python.exe -X utf8`。
-- **端口提醒**：桌面程序运行时，Electron 主进程会无黑窗托管启动后端占用 **`http://127.0.0.1:18765`**。若驾驶员桌面上正开着红莉栖，跑测试时**切勿强占或误杀 `18765`**（`npm run smoke` 带 `--smoke-test` 不启后端，可随时安全运行；引导驾驶员更新客户端时提醒他“右下角托盘右键 → 退出 Kurisu 04 → 重新双击桌面图标”）。
-
-### 2.3 五条绝对工程红线（[`DESIGN.md §5`](./DESIGN.md)）
-1. **严禁泄露或覆盖用户私有配置密钥**：
-   - `e:\Makise Kurisu\config\settings.toml`（已被 `.gitignore` 保护）内存有驾驶员正在使用的真实反代 LLM API Key（`127.0.0.1:8080` / `gemini-3.8-flash` 等）与 Fish Audio API Key（配本地代理 `http://127.0.0.1:7897`、免费档模型 `s2.1-pro-free`、牧濑红莉栖日语原声音色 `reference_id = "8750a78673b44b568c08e23eebcea67e"`）。**严禁在终端或回复中打印明文 Key，也严禁用示例模板覆盖 `config/settings.toml`！**
-2. **零 GPL / AGPL 污染**：
-   - 本机参考过的 `MaiBot`（GPLv3）与 `f:\Shiny Colors\eidolon-sc`（AGPLv3）**严禁复制任何源码或提示词文本**，一切模块均在洁净室独立编写。
-3. **零截图落盘（`Phase 4` 重点审查红线！）**：
-   - 后台截屏、缩略差分与 6 帧时间线拼图必须 **100% 在内存 `io.BytesIO` 中流转并直接转 Base64 发给多模态接口，完事即释放**，严禁向硬盘写入任何 `.png` / `.jpg` 缓存文件！
-4. **主窗永不抢焦点**：
-   - `mainWindow` 必须始终保持 `focusable: false`（`WS_EX_NOACTIVATE`），绝不允许为了省事临时改成 `focusable: true`。
-5. **版本控制门禁**：
-   - 未经驾驶员明确口头授权，**严禁擅自执行 `git commit` 或 `git push`**。
+1. **无焦点透明主窗 + `Win32MouseBridge` + 零白条清零**（[`win32MouseBridge.ts`](./apps/desktop/src/main/win32MouseBridge.ts)、[`src/main/index.ts`](./apps/desktop/src/main/index.ts)）：
+   - `mainWindow` 永久锁定 `focusable: false`（`WS_EX_NOACTIVATE`），严禁调用 `setResizable(true)` 或 `setOpacity()`（会触发 Win11 顶部 30px 灰白旧标题栏）。
+   - 鼠标左/中/右键 `DOWN/UP` 与 `Alt+V` 松手检测统一由 `Win32MouseBridge` 125Hz `GetAsyncKeyState` 硬件轮询驱动，所有无边框子窗显示后均经 `clean_frameless_gdi()`（`WS_POPUP` + `PatBlt BLACKNESS`）清零底层 GDI 重定向位图。
+2. **恒定牧濑红莉栖日语原声 + 中/英/日三语自适应字幕管线**（[`orchestrator.py`](./services/core/app/router/orchestrator.py)、[`persona_store.py`](./services/core/app/prompts/persona_store.py)、[`voicePlayer.ts`](./apps/desktop/src/renderer/audio/voicePlayer.ts)）：
+   - 切换 `[app].locale`（`auto / zh-CN / en / ja`）**绝不改动 `[tts].voice_language = "ja"`**：`zh-CN` 与 `en` 走 `[ja:日语原声]中/英字幕` 双轨流式，并由 `_is_valid_japanese_voice_line` 真假名硬门禁（排除 `・` 中点）拦截漏标句交 `fast_gate` 补译日语；`ja` 自动关闭双轨直接单轨输出省一半 Token（带惯性 `[ja:...]` 防空泡回填）。
+   - `VoiceQueueController` 对 `task-* / timer-*` 后台汇报采用队尾 FIFO 顺接，配合后端 `_report_lock` + `_speech_guard_until` 确保快任务汇报绝不被吞句或腰斩前句。
+3. **外放抗干扰全双工 STT 与开口即打断**（[`app/stt/`](./services/core/app/stt/)、[`sttController.ts`](./apps/desktop/src/renderer/audio/sttController.ts)）：
+   - 同渲染进程 Chromium `AEC3` 回声消除采集 `16kHz s16le PCM` 走 `/ws/audio`，支持 **自动识别** 与 **`Alt+V` 按住说话（跨停顿攒句松手即发）**，接入 **Soniox / 阿里云百炼 / 本地离线 Whisper·SenseVoice**；`EchoGuard` 同时登记气泡字幕与实际播出的日语 `voice_line`；中途打断按单句 `chunkId` 精确截断记忆。
+4. **零落盘主动看屏、全屏游戏陪玩与四层 `bge-m3` 向量记忆**（[`app/perception/`](./services/core/app/perception/)、[`app/memory/`](./services/core/app/memory/)）：
+   - 64 位 `ctypes.WinDLL` 显式句柄签名 GDI 内存差分截屏（**100% `BytesIO` 零磁盘图片落地**）；`Ctrl+Alt+K` 双向随时安静暂退（0% GPU）/ 唤醒；`bge-m3`（1024 维 Ollama）游戏陪玩自动切 `cpu_onnx` 零显存，支持 180s 静默 + 满 12 轮定量防饿死归档及 Tab 4 可视化增删改重算向量。
+5. **异步实用工具、`[F8/F9]` 护栏、`Ctrl+Alt+N` 实验笔记抽屉与安全 MCP 扩展坞**（[`app/tools/`](./services/core/app/tools/)、[`app/mcp/`](./services/core/app/mcp/)、[`notebookMain.ts`](./apps/desktop/src/renderer/notebook/notebookMain.ts)、[`mcpPanel.ts`](./apps/desktop/src/renderer/settings/mcpPanel.ts)）：
+   - 后台联网查资料（含 302 逐跳 SSRF 防护）、网页/本地文档速读（拦截敏感密钥文件）、目录归档整理（零永久删除，写操作必经顶部 `[F8/F9]` 琥珀金多行预览审批条）。
+   - `Ctrl+Alt+N` 独立毛玻璃抽屉提供纯 DOM 防 XSS Markdown 阅读导出、双行问答回溯（含 `⌨️/🎙️/👁️/📑/⚡` 标签）与番茄钟/待办直控；Tab 5 支持 `stdio`（Windows `CREATE_NO_WINDOW` + `taskkill /F /T` 整树清理 + 私有环境变量隔离）/ `http` 标准 JSON-RPC 2.0 MCP 服务管理与 Claude/Cursor `mcpServers` JSON 一键粘贴导入。
 
 ---
 
-## 3. Phase 0 ~ Phase 3 核心技术基线（防回退备忘录）
+## 4. 五条绝对红线与 Windows 终端规矩（零妥协）
 
-后续修改 `apps/desktop/**` 或 `services/core/**` 时，以下已历尽千辛万苦验证通过的机制**绝对不能回退或改坏**：
-
-1. **`Win32MouseBridge` 全硬件按键接管 + 零白条基线（[`win32MouseBridge.ts`](./apps/desktop/src/main/win32MouseBridge.ts) & [`src/main/index.ts`](./apps/desktop/src/main/index.ts)）**：
-   - **历史血泪坑**：在 Windows 11 + Electron 35 下，只要同进程的 `focusable: true` 子窗（`inputWindow` / `settingsWindow`）拿过一次焦点并隐藏，`focusable: false` 主窗在 Chromium Aura 层的 DOM `pointerdown` 会丢失、或按下 2ms 后被伪造假 `pointerup` 切断拖拽；且一旦对 `WS_OVERLAPPED (0x14000000)` 透明窗发送 `SWP_FRAMECHANGED`、调用 `setOpacity()` 或遗留 `WS_EX_LAYERED`，Win32 `DefWindowProc` 就会在底层 GDI 画布顶部刷出一条 30px 灰白渐变旧式标题栏！
-   - **现行稳态方案**：由 `Win32MouseBridge` 子进程通过 `ctypes.windll.user32.GetAsyncKeyState` 以 **125Hz（8ms）** 直接在系统硬件层监听左/中/右键的 `BTN DOWN` 与 `BTN UP`，配合渲染层 60Hz `reportHoverHitTest` 像素透明度命中表驱动左键 60Hz 拖窗、单击三部位触摸、双击开关聊天框、`4.5x` 滚轮指哪放大哪、右键自由平移镜头与中键复位；针对 Electron 35/36 上游无边框透明窗失焦幽灵标题栏 Bug（`electron#39959` / `electron#46882`，窗口创建瞬间已在底层 32 位 GDI 重定向位图顶上刷了 `BGRA [202, 173, 134, 255]` 不透明灰蓝渐变条），由 `clean_frameless_gdi()` 双管齐下：**① 将 `GWL_STYLE` 转为 `WS_POPUP`（剥离 `0x00CF0000`）阻断后续 `WM_NCACTIVATE` 重绘；② 对 `GetWindowDC(hwnd)` 执行 `gdi32.PatBlt(..., BLACKNESS)` 将整张底层 GDI 重定向位图直接清零为 `BGRA [0, 0, 0, 0]`（Alpha=0 纯透明，不伤上层 DirectComposition WebGL2/HTML 画面）**，同时覆盖 `mainWindow`、`inputWindow` 与 `settingsWindow`。
-2. **日语原声配音 + 纯中文字幕双轨流式 & FIFO 音画同步（[`orchestrator.py`](./services/core/app/router/orchestrator.py)、[`tag_parser.py`](./services/core/app/router/tag_parser.py)、[`voicePlayer.ts`](./apps/desktop/src/renderer/audio/voicePlayer.ts)）**：
-   - `tts.voice_language = "ja"`（默认）时，LLM 按句子输出 `[exp:...][motion:...][ja:日文配音台词]中文气泡台词`，`StreamingTagStripper.feed_segments` 流式分离日文与中文（若模型偶尔漏写 `[ja:...]`，自动由 `fast_gate` 补译成红莉栖口吻日语；纯 `（叹气）` 动作句剥离括号后静音发气泡且不误触发整轮 TTS 熔断）。
-   - 前端 `StreamingVoicePlayer` 通过 `onChunkPresent` FIFO 保证第 N 句的表情、动作和中文气泡只在第 N 句语音真正开播瞬间才同步呈现，内置 `duration + 500ms` 的 `onended` 防卡死看门狗，并在 `KurisuModelController.stepAndRender()` 中严格置于 `animMachine.update` + `physics` **之后**、`model.update()` **之前**驱动 `ParamMouthOpenY`。
-3. **三标签可视化「Kurisu 04 · 助手设置中心」（[`settings.html`](./apps/desktop/settings.html)）**：
-   - **Tab 1 身份与人设调校**：开源预设 `config/persona.default.json` 与个人自建 `config/persona.custom.json` 物理分离，底部硬锁 Live2D 10 表情 / 26 动作协议尾注。
-   - **Tab 2 API 与模型分工**：支持任意 OpenAI 兼容 / Gemini 原生接口动态拉取 `/models`，未填槽位自动由主模型统管；自动探测本机 Ollama `bge-m3:567m`（`1024` 维，loopback `trust_env=False` 绕过系统代理，无 `bge-m3` 时默认关闭记忆只做实时吐槽）。
-   - **Tab 3 语音与听觉**：TTS 与 STT 均为玩家独立可选开关（STT 当前为 `DisabledSTTProvider` 零麦克风占用预留桩，真实按住说话留待 Phase 4 完结后再按需扩展）。
-4. **WebSocket 契约铁律（[`ws-protocol.schema.json`](./shared/ws-protocol.schema.json)）**：
-   - 所有非 `nullable` 的可选字段无值时**必须直接省略该键，严禁传 `null`**（Python 端统一 `model_dump(exclude_none=True)`）；所有音频/图像 Base64 字段均为**纯 Base64 字符串（严禁带 `data:...;base64,` 前缀）**。
+1. **沟通偏好**：沿用 `TW_GUIDANCE_LEVEL=熟练`，全程清爽**大白话**，先给结论再讲依据；所有本地文件引用必须用正斜杠可点击链接如 `[NEXT.md](file:///e:/Makise%20Kurisu/NEXT.md)`。
+2. **Windows PowerShell 5.1 铁律**：严禁用 `&&` 或 `||`，统一用 `; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`；桌面客户端常驻占用 **`127.0.0.1:18765`**，写联调测试务必绑定随机空闲端口 `127.0.0.1:0` + `TemporaryDirectory`，切勿误杀驾驶员正在运行的红莉栖。
+3. **严禁泄露或入库私有密钥与个人数据**：绝不读取打印、覆盖或 `git add` `config/settings.toml`、`config/persona.custom.json`、`services/core/data/*`。每次 `git commit` 前必须跑脚本核验暂存区 0 私密文件、0 密钥字符串。
+4. **洁净室版权与零落盘隐私**：严禁从 `MaiBot`（GPLv3）、`eidolon-sc`（AGPLv3）、`Code-Amadeus`（AGPL-3.0）复制任何代码；严禁后台截屏落盘；未经驾驶员明确口头许可严禁擅自 `git commit / push`。
 
 ---
 
-## 4. 当前项目里程碑与新会话接手路线（`v1.0.0` 已封板 → `v2.0` 规划与演进）
+## 5. 后续新窗口常见演进方向参考
 
-当前 `v1.0.0` 自动化校验稳态基线：**后端 `pytest` `93 passed`；前端 `typecheck` 0 错、`build` 通过、`vitest` `30 passed`（9 files）、`Electron smoke` 通过**，全部 `Phase 0 ~ Phase 4`（`WP-0.1` ~ `WP-4.4` 共 15 张工单）已在 [`NEXT.md`](./NEXT.md) 标记为 `done`（`driver-accepted`）并打上 `v1.0.0` Git 标签。
-
-### `v1.0.0` 已固化新增基线（防回退补充）
-1. **64 位 Win32 GDI 内存截屏与进程句柄签名（[`screen.py`](./services/core/app/perception/screen.py)、[`fullscreen.py`](./services/core/app/perception/fullscreen.py)）**：`ctypes.WinDLL(..., use_last_error=True)` 显式绑定 `wintypes.HWND / HDC / HBITMAP / HGDIOBJ / HMONITOR / HANDLE`，严禁退回默认 32 位 `c_int` 返回值。
-2. **陪伴优先看屏机制与双向暂退快捷键（[`perception/service.py`](./services/core/app/perception/service.py)、[`tray.ts`](./apps/desktop/src/main/tray.ts)、[`src/main/index.ts`](./apps/desktop/src/main/index.ts)）**：默认关闭“2 次未回话静默 20 分钟”自闭锁（`max_unanswered_proactive_wakes = 0`），托盘提供三档吐槽频率（`high / normal / quiet`）与看屏开关持久化；`Ctrl+Alt+K` 与托盘菜单支持**双向随时安静暂退 / 唤醒回来**（有声告别自然播完再停 WebGL，唤醒后自动 `scrubFramelessWindowGdi` 防白条）。
-3. **记忆防饿死双触发与四标签设置中心（[`memory/engine.py`](./services/core/app/memory/engine.py)、[`memoryTab.ts`](./apps/desktop/src/renderer/settings/memoryTab.ts)）**：短期草稿支持「静默 180s」+「满 12 轮定量异步出队」+「休眠/退出 `flush_pending`」三道保障；设置中心 **Tab 4「记忆与印象」** 支持画像/事实/情景可视化增删改（修改自动重算本机 `bge-m3` 1024 维向量并刷新 FTS5）。
-
-### `v2.0` 洁净室版权红线提醒
-- 驾驶员提供的功能性参考项目 `https://github.com/Lucas1479/Amadeus`（`Code-Amadeus/Amadeus`）采用 **`AGPL-3.0`** 协议：**仅在产品交互与功能形态层面做洁净室对标参考，严禁复制其任何源码、配置文件或提示词文本**（与 `MaiBot`、`eidolon-sc` 同级执行）。
-- 进入 `v2.0` 任何代码开发前，必须先经驾驶员确认 `v2.0` 蓝图与工单划分，再按「碳基米统筹审核 + 氦基米后端 + 氖基米前端」三模型物理隔离白名单推进。
+- **方向 A（一键免环境便携发行包）**：用 `electron-builder` + Python Windows Embeddable Package 将前端 `dist/`、Python 后端与 `Kurisu04` 模型资产打包为普通玩家解压即双击运行的便携版 `.zip / Setup.exe`（免装 Node.js 与 Python）。
+- **方向 B（Live2D 多模型 / 新服装工坊）**：将 `assets/model/` 抽象为可切换模型槽位，支持玩家导入更多 Cubism 4/5 角色或服装配置。
+- **方向 C（日常体验微调与新 MCP 技能配方）**：根据驾驶员长期桌面陪伴反馈持续打磨细节，或在 Tab 5 内置常用安全只读 MCP 一键模板。

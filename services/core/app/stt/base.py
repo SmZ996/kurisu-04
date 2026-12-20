@@ -13,10 +13,19 @@ StatusCallback = Callable[[str, str], Awaitable[None] | None]
 KURISU_HOTWORDS: tuple[str, ...] = (
     "牧濑红莉栖",
     "克里斯蒂娜",
-    "Amadeus",
     "红莉栖",
     "冈部",
+    "Makise Kurisu",
+    "Kurisu",
+    "Christina",
+    "Amadeus",
     "Dr Pepper",
+    "Okabe",
+    "牧瀬紅莉栖",
+    "クリスティーナ",
+    "アマデウス",
+    "紅莉栖",
+    "岡部",
 )
 
 

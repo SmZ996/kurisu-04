@@ -19,6 +19,7 @@ from app.memory import FourLayerMemoryEngine
 from app.mock_handlers import (
     build_touch_responses,
 )
+from app.mcp import MCPManager
 from app.notebook import NotebookStore
 from app.perception import PerceptionService
 from app.prompts.kurisu import get_pomodoro_complete_ja, get_pomodoro_complete_reply
@@ -31,20 +32,26 @@ from app.tools import (
     TodoStore,
     ToolApprovalGate,
     build_productivity_tool_registry,
+    resolve_notes_output_dir,
+    sanitize_note_filename,
 )
 from app.tts import TTSService
 from app.settings_manager import (
     fetch_available_models,
     get_audio_settings_view,
     get_llm_settings_view,
+    get_locale_settings_view,
     get_perception_settings_view,
     get_stt_settings_view,
     get_tools_settings_view,
+    merge_mcp_server_for_probe,
     probe_audio_tts,
     probe_llm_endpoint,
     probe_stt_endpoint,
     save_audio_settings,
     save_llm_settings,
+    save_locale_settings,
+    save_mcp_settings,
     save_perception_settings,
     save_stt_settings,
     save_tools_settings,
@@ -89,6 +96,7 @@ class GatewayState:
     notebook: NotebookStore | None = None
     task_runner: BackgroundTaskRunner | None = None
     tool_approval: ToolApprovalGate | None = None
+    mcp_manager: MCPManager | None = None
     connections: set[WebSocket] = field(default_factory=set)
     assistant_status: str = "idle"
     _last_mode_for_stt: str = "idle"
@@ -200,10 +208,15 @@ def create_app(
     notebook_store: NotebookStore | None = None,
     task_runner: BackgroundTaskRunner | None = None,
     tool_approval: ToolApprovalGate | None = None,
+    mcp_manager: MCPManager | None = None,
     start_perception_loops: bool = True,
 ) -> FastAPI:
     store = config_store if config_store is not None else RuntimeConfigStore()
     active_persona = persona_store if persona_store is not None else DEFAULT_PERSONA_STORE
+    # Auto-align builtin persona family to resolved OS/configured locale on first run
+    # (never overrides user-selected custom presets in persona.custom.json).
+    if not active_persona.has_custom_active_override():
+        active_persona.sync_builtin_for_locale(store.resolve_active_locale(), persist=False)
     active_tts = (
         tts_service
         if tts_service is not None
@@ -279,6 +292,19 @@ def create_app(
         )
     )
 
+    active_mcp_manager = (
+        mcp_manager
+        if mcp_manager is not None
+        else MCPManager(
+            store,
+            active_router.tool_registry,
+            active_notebook,
+            active_task_runner,
+            active_tool_approval,
+        )
+    )
+    active_router.set_dynamic_tool_keywords_fn(active_mcp_manager.dynamic_keywords)
+
     state = GatewayState(
         config=store,
         router=active_router,
@@ -292,6 +318,7 @@ def create_app(
         notebook=active_notebook,
         task_runner=active_task_runner,
         tool_approval=active_tool_approval,
+        mcp_manager=active_mcp_manager,
     )
     active_perception.set_broadcast(state.broadcast)
     active_tool_approval.set_broadcast(state.broadcast)
@@ -390,7 +417,33 @@ def create_app(
         )
     )
 
+    def _on_proactive_recorded(note: str, assistant_text: str) -> None:
+        is_task = note.startswith("[后台任务")
+        clean_user_note = note
+        if note.startswith("[后台任务结果：") and note.endswith("]"):
+            clean_user_note = note[len("[后台任务结果：") : -1]
+        active_notebook.record_history(
+            source="task" if is_task else "proactive",
+            user_text=clean_user_note,
+            assistant_text=assistant_text,
+            interrupted=False,
+        )
+
+    active_router.on_proactive_recorded = _on_proactive_recorded
+
     async def _commit_truncated_memory(user_text: str, spoken_text: str, channel: str) -> None:
+        if spoken_text.strip():
+            interrupted_src = (
+                "voice"
+                if (channel == "voice" or active_stt_manager.turn_taking.last_interrupted_source == "voice")
+                else "text"
+            )
+            active_notebook.record_history(
+                source=interrupted_src,
+                user_text=user_text,
+                assistant_text=spoken_text,
+                interrupted=True,
+            )
         if state.memory is not None and spoken_text.strip():
             await state.memory.record_turn(user_text, spoken_text, channel=channel)
 
@@ -407,6 +460,9 @@ def create_app(
     ) -> None:
         tt = active_stt_manager.turn_taking
 
+        collected_history_parts: list[str] = []
+        history_source = "voice" if (msg.id or "").startswith("stt-") else "text"
+
         def _on_chunk(
             utt_id: str,
             text_chunk: str,
@@ -415,12 +471,15 @@ def create_app(
             channel: str,
         ) -> None:
             tt.record_emitted_chunk(epoch, utt_id, text_chunk, chunk_id=chunk_id, channel=channel)
+            if text_chunk:
+                collected_history_parts.append(text_chunk)
             active_stt_manager.echo_guard.record_assistant_line(
                 text_chunk,
                 spoken_text=spoken_text,
                 utterance_id=utt_id,
             )
 
+        completed_cleanly = False
         try:
             async for reply_msg in state.router.stream_chat_events(
                 msg,
@@ -433,9 +492,17 @@ def create_app(
                     await state.send_to_client(target_ws, reply_msg)
                 else:
                     await state.broadcast(reply_msg)
+            completed_cleanly = tt.is_epoch_current(epoch)
         except asyncio.CancelledError:
             return
         finally:
+            if completed_cleanly and collected_history_parts:
+                active_notebook.record_history(
+                    source=history_source,
+                    user_text=msg.payload.text.strip(),
+                    assistant_text="".join(collected_history_parts).strip(),
+                    interrupted=False,
+                )
             tt.finish_turn(epoch)
 
     async def _launch_voice_chat(user_text: str, epoch: int) -> None:
@@ -452,7 +519,12 @@ def create_app(
     active_stt_manager.set_launch_chat(_launch_voice_chat)
 
     async def _on_pomodoro_complete(label: str, duration_sec: float) -> None:
-        text = get_pomodoro_complete_reply(label, duration_sec, persona_store=active_persona)
+        text = get_pomodoro_complete_reply(
+            label,
+            duration_sec,
+            persona_store=active_persona,
+            locale=state.config.resolve_active_locale(),
+        )
         await state.broadcast(
             AssistantStateMessage(
                 id=_new_id("srv"),
@@ -487,11 +559,14 @@ def create_app(
     async def lifespan(_app: FastAPI):
         if active_memory is not None:
             await active_memory.start()
+        if bool(store.get_mcp_config().get("enabled", False)):
+            await active_mcp_manager.reload_from_config()
         if start_perception_loops and perception_service is None:
             await active_perception.start()
         try:
             yield
         finally:
+            await active_mcp_manager.stop()
             await active_task_runner.stop()
             await active_stt_manager.stop()
             await active_pomodoro.stop()
@@ -514,6 +589,7 @@ def create_app(
     app.state.notebook = active_notebook
     app.state.task_runner = active_task_runner
     app.state.tool_approval = active_tool_approval
+    app.state.mcp_manager = active_mcp_manager
 
     ws_path = store.ws_path
 
@@ -522,6 +598,7 @@ def create_app(
         snap = state.config.snapshot()
         return {
             "status": "ok",
+            "locale": state.config.resolve_active_locale(),
             "connected_clients": len(state.connections),
             "assistant_status": state.assistant_status,
             "invalid_inbound_count": state.invalid_inbound_count,
@@ -548,9 +625,21 @@ def create_app(
             await state.memory.refresh_from_config()
         return {"ok": True, "config": snap}
 
+    @app.get("/api/settings/locale")
+    async def get_locale_settings() -> dict[str, Any]:
+        return get_locale_settings_view(state.config, active_persona)
+
+    @app.post("/api/settings/locale")
+    async def update_locale_settings(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        try:
+            view = save_locale_settings(state.config, body, active_persona)
+            return JSONResponse(status_code=200, content=view)
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+
     @app.get("/api/settings/persona")
     async def get_persona_settings() -> dict[str, Any]:
-        return active_persona.get_view()
+        return active_persona.get_view(locale=state.config.resolve_active_locale())
 
     @app.post("/api/settings/persona")
     async def update_persona_settings(body: dict[str, Any] = Body(...)) -> JSONResponse:
@@ -807,6 +896,166 @@ def create_app(
             return JSONResponse(status_code=200, content=view)
         except ValueError as exc:
             return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+
+    # ------------------------------------------------------------------
+    # v2.0 Phase 7: Amadeus Notebook, History & Tasks Dashboard REST API
+    # ------------------------------------------------------------------
+
+    def _notebook_tasks_payload() -> dict[str, Any]:
+        snap = active_task_runner.snapshot_payload()
+        return {
+            "ok": True,
+            "active_count": snap["active_count"],
+            "background_tasks": snap["tasks"],
+            "pomodoro": active_pomodoro.status(),
+            "todos": active_todos.list_todos(include_completed=True),
+        }
+
+    @app.get("/api/notebook/artifacts")
+    async def list_notebook_artifacts(
+        q: str = Query(default=""),
+        limit: int = Query(default=50, ge=1, le=200),
+    ) -> dict[str, Any]:
+        records = active_notebook.list_artifacts(query=q, limit=limit)
+        return {"ok": True, "items": [r.to_item_dict() for r in records]}
+
+    @app.get("/api/notebook/artifacts/{artifact_id}")
+    async def get_notebook_artifact(artifact_id: str) -> JSONResponse:
+        rec = active_notebook.get_artifact(artifact_id)
+        if rec is None:
+            return JSONResponse(
+                status_code=404,
+                content={"ok": False, "error": f"未找到实验产物：{artifact_id}"},
+            )
+        return JSONResponse(status_code=200, content={"ok": True, "artifact": rec.to_dict()})
+
+    @app.post("/api/notebook/artifacts/mutate")
+    async def mutate_notebook_artifact(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        action = str(body.get("action") or "").strip()
+        artifact_id = str(body.get("artifact_id") or "").strip()
+        if not artifact_id:
+            return JSONResponse(status_code=422, content={"ok": False, "error": "缺少 artifact_id"})
+        try:
+            if action == "update":
+                title = body.get("title")
+                md = body.get("markdown_content")
+                ok = active_notebook.update_artifact(
+                    artifact_id,
+                    title=str(title) if title is not None else None,
+                    markdown_content=str(md) if md is not None else None,
+                )
+                if not ok:
+                    raise ValueError(f"未找到实验产物：{artifact_id}")
+                rec = active_notebook.get_artifact(artifact_id)
+                return JSONResponse(
+                    status_code=200,
+                    content={"ok": True, "artifact": rec.to_dict() if rec else None},
+                )
+            if action == "delete":
+                if not active_notebook.delete_artifact(artifact_id):
+                    raise ValueError(f"未找到实验产物：{artifact_id}")
+                await active_task_runner.broadcast_snapshot()
+                return JSONResponse(status_code=200, content={"ok": True, "deleted": True})
+            if action == "export_md":
+                rec = active_notebook.get_artifact(artifact_id)
+                if rec is None:
+                    raise ValueError(f"未找到实验产物：{artifact_id}")
+                raw_name = str(body.get("filename") or rec.title or rec.artifact_id).strip()
+                safe_name = sanitize_note_filename(raw_name)
+                base_dir = resolve_notes_output_dir(state.config)
+                target = (base_dir / safe_name).resolve()
+                if not target.is_relative_to(base_dir):
+                    raise ValueError("导出路径越界，已拦截")
+                base_dir.mkdir(parents=True, exist_ok=True)
+                target.write_text(rec.markdown_content, encoding="utf-8")
+                return JSONResponse(
+                    status_code=200,
+                    content={"ok": True, "path": str(target), "filename": safe_name},
+                )
+            raise ValueError(f"不支持的实验产物操作：{action!r}")
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+
+    @app.get("/api/notebook/history")
+    async def list_notebook_history(
+        q: str = Query(default=""),
+        limit: int = Query(default=80, ge=1, le=200),
+    ) -> dict[str, Any]:
+        return {"ok": True, "items": active_notebook.list_history(query=q, limit=limit)}
+
+    @app.post("/api/notebook/history/clear")
+    async def clear_notebook_history() -> dict[str, Any]:
+        cleared = active_notebook.clear_history()
+        return {"ok": True, "cleared": cleared}
+
+    @app.get("/api/notebook/tasks")
+    async def get_notebook_tasks() -> dict[str, Any]:
+        return _notebook_tasks_payload()
+
+    @app.post("/api/notebook/todos/mutate")
+    async def mutate_notebook_todos(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        action = str(body.get("action") or "").strip()
+        try:
+            if action == "add":
+                title = str(body.get("title") or "").strip()
+                due = str(body.get("due") or "").strip() or None
+                active_todos.add_todo(title, due=due)
+            elif action == "toggle":
+                target = str(body.get("id") or body.get("target") or "").strip()
+                done_val = body.get("done")
+                res = active_todos.toggle_todo(
+                    target,
+                    done=bool(done_val) if isinstance(done_val, bool) else None,
+                )
+                if res is None:
+                    raise ValueError(f"未找到待办：{target}")
+            elif action == "delete":
+                target = str(body.get("id") or body.get("target") or "").strip()
+                if active_todos.delete_todo(target) is None:
+                    raise ValueError(f"未找到待办：{target}")
+            else:
+                raise ValueError(f"不支持的待办操作：{action!r}")
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+        return JSONResponse(status_code=200, content=_notebook_tasks_payload())
+
+    @app.post("/api/notebook/pomodoro/mutate")
+    async def mutate_notebook_pomodoro(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        action = str(body.get("action") or "").strip()
+        try:
+            if action == "start":
+                minutes = float(body.get("minutes", 25.0))
+                label = str(body.get("label") or "专注番茄钟").strip() or "专注番茄钟"
+                active_pomodoro.start(minutes=minutes, label=label)
+            elif action == "cancel":
+                active_pomodoro.cancel()
+            else:
+                raise ValueError(f"不支持的番茄钟操作：{action!r}")
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+        return JSONResponse(status_code=200, content=_notebook_tasks_payload())
+
+    # ------------------------------------------------------------------
+    # v2.0 Phase 7: Lightweight Safe MCP Client Dock REST API
+    # ------------------------------------------------------------------
+
+    @app.get("/api/settings/mcp")
+    async def get_mcp_settings() -> dict[str, Any]:
+        return active_mcp_manager.settings_view()
+
+    @app.post("/api/settings/mcp")
+    async def update_mcp_settings(body: dict[str, Any] = Body(...)) -> JSONResponse:
+        try:
+            save_mcp_settings(state.config, body)
+            await active_mcp_manager.reload_from_config()
+            return JSONResponse(status_code=200, content=active_mcp_manager.settings_view())
+        except ValueError as exc:
+            return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
+
+    @app.post("/api/settings/mcp/probe")
+    async def probe_mcp_settings(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        merged_cfg = merge_mcp_server_for_probe(state.config, body)
+        return await active_mcp_manager.probe_server(merged_cfg)
 
     @app.get("/api/tasks")
     async def get_tasks_snapshot() -> dict[str, Any]:
@@ -1073,7 +1322,9 @@ def create_app(
                 elif isinstance(msg, UserTouchMessage):
                     if state.perception is not None:
                         state.perception.on_user_interaction()
-                    for reply_msg in build_touch_responses(msg):
+                    for reply_msg in build_touch_responses(
+                        msg, locale=state.config.resolve_active_locale()
+                    ):
                         await state.send_to_client(websocket, reply_msg)
                 elif isinstance(msg, UserChatMessage):
                     if state.perception is not None:

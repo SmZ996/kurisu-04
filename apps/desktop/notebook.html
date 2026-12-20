@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Amadeus 实验笔记与历史</title>
+  </head>
+  <body>
+    <div id="notebook-root">
+      <div class="notebook-drawer">
+        <header class="nb-header">
+          <div class="nb-title-wrap">
+            <span class="nb-title" data-i18n="nb.title">Amadeus 实验笔记与历史</span>
+          </div>
+          <button id="nb-close-btn" type="button" class="nb-close-btn" title="关闭 (Esc)" data-i18n-title="nb.closeTitle">×</button>
+        </header>
+
+        <nav class="nb-tabs" role="tablist">
+          <button
+            id="nb-tab-artifacts"
+            type="button"
+            class="nb-tab-btn active"
+            data-tab="artifacts"
+            data-i18n="nb.tab.artifacts"
+            role="tab"
+          >
+            实验笔记
+          </button>
+          <button
+            id="nb-tab-history"
+            type="button"
+            class="nb-tab-btn"
+            data-tab="history"
+            data-i18n="nb.tab.history"
+            role="tab"
+          >
+            对话回溯
+          </button>
+          <button
+            id="nb-tab-tasks"
+            type="button"
+            class="nb-tab-btn"
+            data-tab="tasks"
+            data-i18n="nb.tab.tasks"
+            role="tab"
+          >
+            日程与任务
+          </button>
+        </nav>
+
+        <!-- ==================== TAB 1: 实验笔记 ==================== -->
+        <section id="nb-pane-artifacts" class="nb-pane">
+          <div id="nb-artifacts-list-view" class="nb-view">
+            <div class="nb-toolbar">
+              <input
+                id="nb-art-search"
+                type="text"
+                class="nb-input"
+                placeholder="搜索笔记标题、摘要或类型…"
+                data-i18n-placeholder="nb.art.searchPlaceholder"
+                spellcheck="false"
+              />
+              <button id="nb-art-refresh" type="button" class="nb-btn" data-i18n="nb.art.refresh">刷新</button>
+            </div>
+            <div id="nb-art-list" class="nb-scroll-list"></div>
+          </div>
+
+          <div id="nb-artifacts-detail-view" class="nb-view hidden">
+            <div class="nb-detail-topbar">
+              <button id="nb-art-back" type="button" class="nb-btn" data-i18n="nb.art.back">← 返回列表</button>
+              <div class="nb-detail-actions">
+                <button id="nb-art-copy" type="button" class="nb-btn" data-i18n="nb.art.copy">复制全文</button>
+                <button id="nb-art-edit" type="button" class="nb-btn" data-i18n="nb.art.edit">编辑</button>
+                <button id="nb-art-export" type="button" class="nb-btn accent" data-i18n="nb.art.export">导出 .md</button>
+                <button id="nb-art-delete" type="button" class="nb-btn danger" data-i18n="nb.art.delete">删除</button>
+              </div>
+            </div>
+
+            <div class="nb-detail-meta">
+              <span id="nb-art-detail-badge" class="nb-kind-badge"></span>
+              <span id="nb-art-detail-time" class="nb-muted"></span>
+              <button id="nb-art-open-dir" type="button" class="nb-link-btn hidden" data-i18n="nb.art.openDir">
+                打开导出目录
+              </button>
+            </div>
+
+            <div id="nb-art-read-panel" class="nb-detail-body">
+              <h2 id="nb-art-detail-title" class="nb-detail-title"></h2>
+              <div id="nb-art-markdown" class="nb-markdown"></div>
+            </div>
+
+            <div id="nb-art-edit-panel" class="nb-detail-edit hidden">
+              <input
+                id="nb-art-edit-title"
+                type="text"
+                class="nb-input"
+                placeholder="笔记标题"
+                data-i18n-placeholder="nb.art.editTitlePlaceholder"
+                spellcheck="false"
+              />
+              <textarea
+                id="nb-art-edit-content"
+                class="nb-textarea"
+                placeholder="Markdown 正文内容…"
+                data-i18n-placeholder="nb.art.editContentPlaceholder"
+                spellcheck="false"
+              ></textarea>
+              <div class="nb-edit-actions">
+                <button id="nb-art-save" type="button" class="nb-btn accent" data-i18n="nb.art.save">保存修改</button>
+                <button id="nb-art-cancel-edit" type="button" class="nb-btn" data-i18n="nb.art.cancel">取消</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 2: 对话回溯 ==================== -->
+        <section id="nb-pane-history" class="nb-pane hidden">
+          <div class="nb-toolbar">
+            <input
+              id="nb-hist-search"
+              type="text"
+              class="nb-input"
+              placeholder="按关键词或来源筛选对话…"
+              data-i18n-placeholder="nb.hist.searchPlaceholder"
+              spellcheck="false"
+            />
+            <button id="nb-hist-refresh" type="button" class="nb-btn" data-i18n="nb.art.refresh">刷新</button>
+            <button id="nb-hist-clear" type="button" class="nb-btn danger" data-i18n="nb.hist.clear">清空流水</button>
+          </div>
+          <div id="nb-hist-list" class="nb-scroll-list"></div>
+        </section>
+
+        <!-- ==================== TAB 3: 日程与任务 ==================== -->
+        <section id="nb-pane-tasks" class="nb-pane hidden">
+          <div class="nb-tasks-scroll">
+            <div class="nb-card">
+              <div class="nb-card-head">
+                <span class="nb-card-title" data-i18n="nb.pomo.title">番茄专注计时</span>
+                <span id="nb-pomo-status" class="nb-muted">空闲</span>
+              </div>
+              <div id="nb-pomo-timer" class="nb-pomo-clock">25:00</div>
+              <div id="nb-pomo-label" class="nb-pomo-label">准备开启下一轮专注</div>
+              <div class="nb-pomo-controls">
+                <button id="nb-pomo-start-25" type="button" class="nb-btn accent" data-i18n="nb.pomo.start25">
+                  开始 25 分钟
+                </button>
+                <div class="nb-pomo-custom">
+                  <input
+                    id="nb-pomo-custom-min"
+                    type="number"
+                    min="1"
+                    max="180"
+                    value="15"
+                    class="nb-input nb-min-input"
+                  />
+                  <button id="nb-pomo-start-custom" type="button" class="nb-btn" data-i18n="nb.pomo.startCustom">自定义启动</button>
+                </div>
+                <button id="nb-pomo-cancel" type="button" class="nb-btn danger hidden" data-i18n="nb.pomo.cancel">取消计时</button>
+              </div>
+            </div>
+
+            <div class="nb-card">
+              <div class="nb-card-head">
+                <span class="nb-card-title" data-i18n="nb.tasks.bgTitle">后台异步任务</span>
+                <button id="nb-tasks-refresh" type="button" class="nb-btn" data-i18n="nb.art.refresh">刷新</button>
+              </div>
+              <div id="nb-bg-tasks-list" class="nb-sub-list"></div>
+            </div>
+
+            <div class="nb-card">
+              <div class="nb-card-head">
+                <span class="nb-card-title" data-i18n="nb.todo.title">待办事项清单</span>
+                <span id="nb-todo-count" class="nb-muted">0 项</span>
+              </div>
+              <div class="nb-toolbar compact">
+                <input
+                  id="nb-todo-input"
+                  type="text"
+                  class="nb-input"
+                  placeholder="输入新待办后按回车添加…"
+                  data-i18n-placeholder="nb.todo.placeholder"
+                  spellcheck="false"
+                />
+                <button id="nb-todo-add" type="button" class="nb-btn accent" data-i18n="nb.todo.add">添加</button>
+              </div>
+              <div id="nb-todo-list" class="nb-sub-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <footer class="nb-footer">
+          <span id="nb-feedback" class="nb-feedback"></span>
+        </footer>
+      </div>
+    </div>
+    <script type="module" src="/src/renderer/notebook/notebookMain.ts"></script>
+  </body>
+</html>

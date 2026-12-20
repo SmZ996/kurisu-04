@@ -15,6 +15,13 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   IPC_CHANNELS,
+  adaptBackendArtifactDetail,
+  adaptBackendArtifactMutateResult,
+  adaptBackendArtifactsList,
+  adaptBackendHistoryList,
+  adaptBackendTasksView,
+  toBackendArtifactMutateBody,
+  unwrapMcpProbePayload,
   type AudioSettingsSavePayload,
   type AudioSettingsView,
   type AudioTestPayload,
@@ -36,8 +43,16 @@ import {
   type SttPttCommand,
   type SttQuickMode,
   type SttSettingsData,
-  type SttSettingsView
+  type SttSettingsView,
+  type LocaleSettingsView
 } from '../shared/ipc';
+import {
+  normalizeLocalePreference,
+  normalizeSupportedLocale,
+  resolveSystemLocale,
+  type LocalePreference,
+  type SupportedLocale
+} from '../shared/i18n';
 import type { PendingAttachment } from '../shared/attachments';
 import type { ConfirmChoice, FpsOption, TtsMode, WindowAction } from '../shared/protocol';
 import { KurisuTrayManager } from './tray';
@@ -81,6 +96,7 @@ let windowScale = 1.0;
 let mainWindow: BrowserWindow | null = null;
 let inputWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
+let notebookWindow: BrowserWindow | null = null;
 let inputWindowReady = false;
 let inputWindowHasDraft = false;
 let inputWindowShownAt = 0;
@@ -119,6 +135,7 @@ let latestHoverReport: (RendererHoverReport & { updatedAt: number }) | null = nu
 let confirmShortcutsRegistered = false;
 let activeInputShortcut: string | null = null;
 let activeRestoreShortcut: string | null = null;
+let activeNotebookShortcut: string | null = null;
 let activePttShortcut: string | null = null;
 let pttHotkeyHolding = false;
 let pttReleasePollTimer: NodeJS.Timeout | null = null;
@@ -127,7 +144,7 @@ let quitCleanupDone = false;
 
 function readConfiguredShortcutKey(
   repoRoot: string,
-  keyName: 'toggle_input' | 'restore_assistant',
+  keyName: 'toggle_input' | 'restore_assistant' | 'toggle_notebook',
   fallback: string
 ): string {
   const keyPattern = new RegExp(`^\\s*${keyName}\\s*=\\s*["']([^"']+)["']`, 'm');
@@ -155,6 +172,10 @@ function readConfiguredToggleInputShortcut(repoRoot: string): string {
 
 function readConfiguredRestoreShortcut(repoRoot: string): string {
   return readConfiguredShortcutKey(repoRoot, 'restore_assistant', 'Ctrl+Alt+K');
+}
+
+function readConfiguredNotebookShortcut(repoRoot: string): string {
+  return readConfiguredShortcutKey(repoRoot, 'toggle_notebook', 'Ctrl+Alt+N');
 }
 
 function readInitialPerceptionConfig(repoRoot: string): {
@@ -310,11 +331,44 @@ function readInitialSttConfig(repoRoot: string): {
   return { enabled, mode, provider, pttHotkey, micDeviceId, pauseInCompanionGame };
 }
 
+function readInitialLocalePreference(repoRoot: string): LocalePreference {
+  for (const rel of ['config/settings.toml', 'config/settings.example.toml']) {
+    const full = path.resolve(repoRoot, rel);
+    if (!fs.existsSync(full)) continue;
+    try {
+      const content = fs.readFileSync(full, 'utf8');
+      const sec = content.match(/\[app\]([\s\S]*?)(?:\r?\n\[|$)/);
+      if (!sec) continue;
+      const m = sec[1].match(/^\s*locale\s*=\s*["']([^"']+)["']/m);
+      if (m && m[1].trim()) {
+        return normalizeLocalePreference(m[1].trim());
+      }
+    } catch {
+      // ignore malformed user file
+    }
+  }
+  return 'auto';
+}
+
+function resolveEffectiveLocale(pref: LocalePreference): SupportedLocale {
+  if (pref === 'auto') {
+    const osLoc =
+      typeof app.getLocale === 'function'
+        ? app.getLocale() || Intl.DateTimeFormat().resolvedOptions().locale
+        : Intl.DateTimeFormat().resolvedOptions().locale;
+    return resolveSystemLocale(osLoc);
+  }
+  return pref;
+}
+
 const initialAudioConfig = readInitialAudioConfig(REPO_ROOT);
 const initialPerceptionConfig = readInitialPerceptionConfig(REPO_ROOT);
 const initialSttConfig = readInitialSttConfig(REPO_ROOT);
+const initialLocalePref = readInitialLocalePreference(REPO_ROOT);
 
 const state: DesktopStateSnapshot = {
+  locale: resolveEffectiveLocale(initialLocalePref),
+  localePreference: initialLocalePref,
   fps: 60,
   lockedClickThrough: false,
   companionClickThrough: false,
@@ -370,6 +424,109 @@ function broadcastState(origin: StateChangeOrigin = 'user'): void {
   trayManager?.rebuildMenu(state);
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(IPC_CHANNELS.STATE_CHANGED, { ...state });
+  }
+}
+
+let lastActivePresetId = '';
+
+function broadcastLocaleChanged(activePresetId?: string): void {
+  if (typeof activePresetId === 'string') {
+    lastActivePresetId = activePresetId;
+  }
+  const payload: LocaleSettingsView = {
+    ok: true,
+    preference: state.localePreference,
+    locale: state.locale,
+    active_preset_id: lastActivePresetId
+  };
+  trayManager?.rebuildMenu(state);
+  const targets = [mainWindow, inputWindow, snipWindow, settingsWindow, notebookWindow];
+  for (const win of targets) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(IPC_CHANNELS.LOCALE_CHANGED, payload);
+    }
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IPC_CHANNELS.STATE_CHANGED, { ...state });
+  }
+}
+
+async function applyLocalePreference(
+  preference: LocalePreference,
+  syncBuiltinPersona = true
+): Promise<LocaleSettingsView> {
+  const normPref = normalizeLocalePreference(preference);
+  state.localePreference = normPref;
+  state.locale = resolveEffectiveLocale(normPref);
+  broadcastLocaleChanged();
+
+  if (IS_SMOKE_TEST) {
+    return {
+      ok: true,
+      preference: state.localePreference,
+      locale: state.locale,
+      active_preset_id: lastActivePresetId
+    };
+  }
+
+  try {
+    const res = await callBackendJson('/api/settings/locale', 'POST', {
+      preference: normPref,
+      sync_builtin_persona: syncBuiltinPersona
+    });
+    if (res && typeof res === 'object') {
+      state.localePreference = normalizeLocalePreference(res.preference ?? normPref);
+      state.locale = normalizeSupportedLocale(res.locale, state.locale);
+      const presetId =
+        typeof res.active_preset_id === 'string' ? res.active_preset_id : lastActivePresetId;
+      broadcastLocaleChanged(presetId);
+      return {
+        ok: res.ok !== false,
+        preference: state.localePreference,
+        locale: state.locale,
+        active_preset_id: presetId
+      };
+    }
+  } catch (err) {
+    return {
+      ok: true,
+      preference: state.localePreference,
+      locale: state.locale,
+      active_preset_id: lastActivePresetId,
+      error: `已本地切换界面语言（后端离线）：${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+
+  return {
+    ok: true,
+    preference: state.localePreference,
+    locale: state.locale,
+    active_preset_id: lastActivePresetId
+  };
+}
+
+async function syncLocaleFromBackend(): Promise<void> {
+  if (IS_SMOKE_TEST) return;
+  try {
+    const res = await callBackendJson('/api/settings/locale', 'GET');
+    if (res && typeof res === 'object') {
+      const nextPref = normalizeLocalePreference(res.preference ?? state.localePreference);
+      const nextLoc = normalizeSupportedLocale(res.locale, resolveEffectiveLocale(nextPref));
+      const nextPreset =
+        typeof res.active_preset_id === 'string' ? res.active_preset_id : lastActivePresetId;
+      const changed =
+        nextPref !== state.localePreference ||
+        nextLoc !== state.locale ||
+        nextPreset !== lastActivePresetId;
+      state.localePreference = nextPref;
+      state.locale = nextLoc;
+      lastActivePresetId = nextPreset;
+      if (changed) {
+        broadcastLocaleChanged(nextPreset);
+      }
+    }
+  } catch {
+    // offline fallback already active
   }
 }
 
@@ -477,6 +634,14 @@ async function handlePhysicalMouseDown(ev: PhysicalMouseDownEvent): Promise<void
     !settingsWindow.isDestroyed() &&
     settingsWindow.isVisible() &&
     pointInBounds(cursor, settingsWindow.getBounds())
+  ) {
+    return;
+  }
+  if (
+    notebookWindow &&
+    !notebookWindow.isDestroyed() &&
+    notebookWindow.isVisible() &&
+    pointInBounds(cursor, notebookWindow.getBounds())
   ) {
     return;
   }
@@ -792,6 +957,32 @@ function unregisterRestoreShortcut(): void {
     // ignore cleanup errors on exit
   }
   activeRestoreShortcut = null;
+}
+
+function registerNotebookShortcut(): string {
+  const configured = readConfiguredNotebookShortcut(REPO_ROOT);
+  if (IS_SMOKE_TEST || IS_E2E_SMOKE) return configured;
+  unregisterNotebookShortcut();
+  try {
+    if (globalShortcut.register(configured, () => toggleNotebookWindow())) {
+      activeNotebookShortcut = configured;
+      return configured;
+    }
+  } catch {
+    // ignore conflict if another app holds the hotkey
+  }
+  activeNotebookShortcut = null;
+  return configured;
+}
+
+function unregisterNotebookShortcut(): void {
+  if (!activeNotebookShortcut) return;
+  try {
+    globalShortcut.unregister(activeNotebookShortcut);
+  } catch {
+    // ignore cleanup errors on exit
+  }
+  activeNotebookShortcut = null;
 }
 
 function stopPttReleasePolling(emitStopIfHolding: boolean): void {
@@ -1150,6 +1341,121 @@ function closeSettingsWindow(): void {
     settingsWindow.close();
   }
   settingsWindow = null;
+}
+
+let pendingNotebookNav: { tab?: 'artifacts' | 'history' | 'tasks'; artifactId?: string } = {
+  tab: 'artifacts'
+};
+
+function openNotebookWindow(opts?: {
+  tab?: 'artifacts' | 'history' | 'tasks';
+  artifactId?: string;
+}): void {
+  const nav = {
+    tab:
+      opts?.tab === 'history' || opts?.tab === 'tasks' || opts?.tab === 'artifacts'
+        ? opts.tab
+        : 'artifacts',
+    artifactId: opts?.artifactId
+  };
+  pendingNotebookNav = nav;
+
+  if (notebookWindow && !notebookWindow.isDestroyed()) {
+    notebookWindow.webContents.send(IPC_CHANNELS.NOTEBOOK_NAVIGATE, nav);
+    notebookWindow.show();
+    notebookWindow.focus();
+    scrubFramelessWindowGdi(notebookWindow);
+    return;
+  }
+
+  const display = screen.getPrimaryDisplay();
+  const winW = 480;
+  const winH = Math.min(680, Math.max(520, display.workArea.height - 32));
+  const x = Math.round(display.workArea.x + display.workArea.width - winW - 16);
+  const y = Math.round(display.workArea.y + (display.workArea.height - winH) / 2);
+
+  notebookWindow = new BrowserWindow({
+    x,
+    y,
+    width: winW,
+    height: winH,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    thickFrame: false,
+    minimizable: false,
+    maximizable: false,
+    hasShadow: false,
+    skipTaskbar: true,
+    title: 'Amadeus 实验笔记与历史',
+    focusable: true,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      preload: path.resolve(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+
+  notebookWindow.setAlwaysOnTop(true, 'floating');
+  scrubFramelessWindowGdi(notebookWindow);
+
+  notebookWindow.webContents.once('did-finish-load', () => {
+    if (!notebookWindow || notebookWindow.isDestroyed()) return;
+    notebookWindow.webContents.send(IPC_CHANNELS.NOTEBOOK_NAVIGATE, pendingNotebookNav);
+    notebookWindow.show();
+    notebookWindow.focus();
+    scrubFramelessWindowGdi(notebookWindow);
+  });
+  notebookWindow.on('blur', () => {
+    scrubFramelessWindowGdi(notebookWindow);
+  });
+  notebookWindow.on('closed', () => {
+    notebookWindow = null;
+    resyncMainWindowInteractivity();
+  });
+
+  const queryParams = new URLSearchParams();
+  if (nav.tab) queryParams.set('tab', nav.tab);
+  if (nav.artifactId) queryParams.set('artifactId', nav.artifactId);
+  const qs = queryParams.toString();
+
+  if (DEV_SERVER_URL) {
+    const devBase = DEV_SERVER_URL.endsWith('/') ? DEV_SERVER_URL : `${DEV_SERVER_URL}/`;
+    void notebookWindow.loadURL(`${devBase}notebook.html${qs ? `?${qs}` : ''}`);
+  } else {
+    const queryObj: Record<string, string> = {};
+    if (nav.tab) queryObj.tab = nav.tab;
+    if (nav.artifactId) queryObj.artifactId = nav.artifactId;
+    void notebookWindow.loadFile(path.resolve(DESKTOP_ROOT, 'dist/renderer/notebook.html'), {
+      query: queryObj
+    });
+  }
+}
+
+function closeNotebookWindow(): void {
+  if (notebookWindow && !notebookWindow.isDestroyed()) {
+    notebookWindow.close();
+  }
+  notebookWindow = null;
+}
+
+function toggleNotebookWindow(opts?: {
+  tab?: 'artifacts' | 'history' | 'tasks';
+  artifactId?: string;
+}): void {
+  if (notebookWindow && !notebookWindow.isDestroyed() && notebookWindow.isVisible()) {
+    if (opts?.artifactId) {
+      openNotebookWindow(opts);
+      return;
+    }
+    closeNotebookWindow();
+  } else {
+    openNotebookWindow(opts);
+  }
 }
 
 async function callBackendJson(
@@ -2126,6 +2432,241 @@ function setupIpc(): void {
     }
   );
 
+  ipcMain.on(IPC_CHANNELS.OPEN_NOTEBOOK_WINDOW, (_event, opts) => {
+    openNotebookWindow(opts);
+  });
+
+  ipcMain.on(IPC_CHANNELS.TOGGLE_NOTEBOOK_WINDOW, (_event, opts) => {
+    toggleNotebookWindow(opts);
+  });
+
+  ipcMain.on(IPC_CHANNELS.CLOSE_NOTEBOOK_WINDOW, () => {
+    closeNotebookWindow();
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.GET_NOTEBOOK_ARTIFACTS,
+    async (_event, query?: string, limit = 50) => {
+      try {
+        const q = typeof query === 'string' ? query.trim() : '';
+        const lim = Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.floor(limit))) : 50;
+        const urlPath = `/api/notebook/artifacts?q=${encodeURIComponent(q)}&limit=${lim}`;
+        const res = await callBackendJson(urlPath, 'GET');
+        return adaptBackendArtifactsList(res);
+      } catch (err) {
+        return {
+          ok: false,
+          artifacts: [],
+          error: `无法读取实验笔记列表：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.GET_NOTEBOOK_ARTIFACT_DETAIL,
+    async (_event, artifactId: string) => {
+      try {
+        const id = encodeURIComponent(String(artifactId || '').trim());
+        const res = await callBackendJson(`/api/notebook/artifacts/${id}`, 'GET');
+        return adaptBackendArtifactDetail(res);
+      } catch (err) {
+        return {
+          ok: false,
+          artifact: null,
+          error: `无法读取笔记详情：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.MUTATE_NOTEBOOK_ARTIFACT,
+    async (_event, payload: Record<string, unknown>) => {
+      try {
+        const body = toBackendArtifactMutateBody(payload);
+        const res = await callBackendJson('/api/notebook/artifacts/mutate', 'POST', body);
+        return adaptBackendArtifactMutateResult(res);
+      } catch (err) {
+        return {
+          ok: false,
+          error: `操作实验笔记失败：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.GET_NOTEBOOK_HISTORY,
+    async (_event, query?: string, limit = 80) => {
+      try {
+        const q = typeof query === 'string' ? query.trim() : '';
+        const lim = Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.floor(limit))) : 80;
+        const urlPath = `/api/notebook/history?q=${encodeURIComponent(q)}&limit=${lim}`;
+        const res = await callBackendJson(urlPath, 'GET');
+        return adaptBackendHistoryList(res);
+      } catch (err) {
+        return {
+          ok: false,
+          items: [],
+          error: `无法读取对话历史：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(IPC_CHANNELS.CLEAR_NOTEBOOK_HISTORY, async () => {
+    try {
+      const res = await callBackendJson('/api/notebook/history/clear', 'POST', {});
+      return { ok: true, ...res };
+    } catch (err) {
+      return {
+        ok: false,
+        error: `清空对话历史失败：${err instanceof Error ? err.message : String(err)}`
+      };
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GET_NOTEBOOK_TASKS, async () => {
+    try {
+      const res = await callBackendJson('/api/notebook/tasks', 'GET');
+      return adaptBackendTasksView(res);
+    } catch (err) {
+      return {
+        ok: false,
+        tasks: [],
+        todos: [],
+        pomodoro: null,
+        error: `无法读取日程与任务：${err instanceof Error ? err.message : String(err)}`
+      };
+    }
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.MUTATE_NOTEBOOK_TODO,
+    async (_event, payload: Record<string, unknown>) => {
+      try {
+        const res = await callBackendJson('/api/notebook/todos/mutate', 'POST', payload);
+        return adaptBackendTasksView(res);
+      } catch (err) {
+        return {
+          ok: false,
+          tasks: [],
+          todos: [],
+          pomodoro: null,
+          error: `更新待办失败：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.MUTATE_NOTEBOOK_POMODORO,
+    async (_event, payload: Record<string, unknown>) => {
+      try {
+        const res = await callBackendJson('/api/notebook/pomodoro/mutate', 'POST', payload);
+        return adaptBackendTasksView(res);
+      } catch (err) {
+        return {
+          ok: false,
+          tasks: [],
+          todos: [],
+          pomodoro: null,
+          error: `操作番茄钟失败：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(IPC_CHANNELS.GET_MCP_SETTINGS, async () => {
+    try {
+      const res = await callBackendJson('/api/settings/mcp', 'GET');
+      return { ok: true, enabled: false, total_tools: 0, servers: [], ...res };
+    } catch (err) {
+      return {
+        ok: false,
+        enabled: false,
+        total_tools: 0,
+        servers: [],
+        error: `无法读取 MCP 扩展坞设置：${err instanceof Error ? err.message : String(err)}`
+      };
+    }
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SAVE_MCP_SETTINGS,
+    async (_event, payload: Record<string, unknown>) => {
+      try {
+        const res = await callBackendJson('/api/settings/mcp', 'POST', payload);
+        return { ok: true, enabled: false, total_tools: 0, servers: [], ...res };
+      } catch (err) {
+        return {
+          ok: false,
+          enabled: false,
+          total_tools: 0,
+          servers: [],
+          error: `保存 MCP 扩展坞设置失败：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.PROBE_MCP_SERVER,
+    async (_event, payload: Record<string, unknown>) => {
+      try {
+        const body = unwrapMcpProbePayload(payload);
+        const res = await callBackendJson('/api/settings/mcp/probe', 'POST', body);
+        return { ok: false, latency_ms: 0, tools: [], detail: '', ...res };
+      } catch (err) {
+        return {
+          ok: false,
+          latency_ms: 0,
+          tools: [],
+          detail: `测试 MCP 连接失败：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(IPC_CHANNELS.GET_LOCALE_SETTINGS, async () => {
+    if (!IS_SMOKE_TEST) {
+      try {
+        const res = await callBackendJson('/api/settings/locale', 'GET');
+        if (res && typeof res === 'object') {
+          state.localePreference = normalizeLocalePreference(
+            res.preference ?? state.localePreference
+          );
+          state.locale = normalizeSupportedLocale(res.locale, state.locale);
+          if (typeof res.active_preset_id === 'string') {
+            lastActivePresetId = res.active_preset_id;
+          }
+          return {
+            ok: res.ok !== false,
+            preference: state.localePreference,
+            locale: state.locale,
+            active_preset_id: lastActivePresetId
+          };
+        }
+      } catch {
+        // fall back to local resolved locale
+      }
+    }
+    return {
+      ok: true,
+      preference: state.localePreference,
+      locale: state.locale,
+      active_preset_id: lastActivePresetId
+    };
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.SET_LOCALE_PREFERENCE,
+    async (_event, preference: LocalePreference, syncBuiltinPersona = true) => {
+      return await applyLocalePreference(preference, syncBuiltinPersona !== false);
+    }
+  );
+
   ipcMain.on(IPC_CHANNELS.SMOKE_STATUS, (_event, report) => {
     if (!IS_SMOKE_TEST) return;
     if (smokeTimeoutTimer) {
@@ -2153,6 +2694,8 @@ if (!hasSingleInstanceLock) {
   }
 
   app.whenReady().then(() => {
+  // Re-resolve OS locale now that Electron app is ready
+  state.locale = resolveEffectiveLocale(state.localePreference);
   // Explicitly grant local microphone (`media`) permission for Kurisu's own local renderer windows
   session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
     if (permission === 'media') {
@@ -2206,6 +2749,9 @@ if (!hasSingleInstanceLock) {
         if (state.backendStatus !== nextStatus) {
           state.backendStatus = nextStatus;
           broadcastState('server');
+          if (nextStatus === 'managed' || nextStatus === 'external') {
+            void syncLocaleFromBackend();
+          }
         }
       }
     });
@@ -2216,6 +2762,7 @@ if (!hasSingleInstanceLock) {
   if (!IS_SMOKE_TEST) {
     const shortcutLabel = registerInputShortcut();
     const restoreShortcutLabel = registerRestoreShortcut();
+    const notebookShortcutLabel = registerNotebookShortcut();
     registerPttShortcut(state.sttPttHotkey);
     trayManager = new KurisuTrayManager(
       REPO_ROOT,
@@ -2224,8 +2771,14 @@ if (!hasSingleInstanceLock) {
       onToggleInputWindow: () => {
         toggleInputWindow();
       },
+      onToggleNotebookWindow: () => {
+        toggleNotebookWindow();
+      },
       onOpenSettings: (tab) => {
         openSettingsWindow(tab);
+      },
+      onSetLocalePreference: (pref) => {
+        void applyLocalePreference(pref, true);
       },
       onSetFps: (fps) => {
         if (state.fps !== fps) {
@@ -2306,7 +2859,8 @@ if (!hasSingleInstanceLock) {
       }
     },
     shortcutLabel,
-    restoreShortcutLabel);
+    restoreShortcutLabel,
+    notebookShortcutLabel);
 
     const startPromise = backendManager?.ensureStarted();
     if (IS_E2E_SMOKE && startPromise) {
@@ -2360,9 +2914,11 @@ app.on('will-quit', () => {
   unregisterConfirmShortcuts();
   unregisterInputShortcut();
   unregisterRestoreShortcut();
+  unregisterNotebookShortcut();
   unregisterPttShortcut();
   closeSnipWindow();
   closeSettingsWindow();
+  closeNotebookWindow();
   if (inputWindow && !inputWindow.isDestroyed()) {
     inputWindow.destroy();
     inputWindow = null;

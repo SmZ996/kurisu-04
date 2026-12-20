@@ -74,17 +74,29 @@ _TOOL_INTENT_RE = re.compile(
     r"实验笔记|保存笔记|写笔记|记笔记|存笔记|文件名(?:叫|为|是)?|落盘|存成文件|保存到本地|"
     r"(?:写|记|存|保存|生成|导出|建)[^。！？\n]{0,28}(?:笔记|简报|markdown|\.md)|"
     r"(?:笔记|简报)[^。！？\n]{0,20}(?:保存|存下|写入|落盘|导出)|"
-    r"(?:整理|归档|分类)[^。！？\n]{0,24}(?:文件|目录|文件夹|桌面|下载)|归档)",
+    r"(?:整理|归档|分类)[^。！？\n]{0,24}(?:文件|目录|文件夹|桌面|下载)|归档|"
+    # English intent triggers
+    r"\bpomodoro\b|\btimer\b|\bcountdown\b|\bremind(?:er|\s+me)?\b|\btodo\b|\btask\s+list\b|"
+    r"\bwhat\s+time\b|\bcurrent\s+time\b|\bsearch\b|\blook\s+up\b|\bsummarize\b|\bfast\s+read\b|"
+    r"\bread\s+(?:this\s+|the\s+|my\s+)?(?:file|doc|document|pdf|readme)\b|\bclipboard\b|"
+    r"\bram\b|\bmemory\s+usage\b|\bdisk\b|\bsystem\s+status\b|\blab\s+note\b|"
+    r"\b(?:write|save|create)\b[^.!?\n]{0,24}\bnote\b|"
+    r"\b(?:organize|sort)\b[^.!?\n]{0,24}\b(?:folder|directory|files)\b|"
+    # Japanese intent triggers
+    r"ポモドーロ|タイマー|アラーム|リマインド|タスク|やること|何時|今何時|"
+    r"検索|調べて|要約|読んで|クリップボード|システム状態|メモリ使用率|空き容量|"
+    r"ノート|メモ|実験ノート|フォルダ整理|ディレクトリ整理)",
     re.IGNORECASE,
 )
 
 
-def _is_valid_japanese_voice_line(text: str) -> bool:
-    """Hard gatekeeper for `voice_language == 'ja'`: blocks Chinese text from ever leaking into TTS!
+def _is_valid_japanese_voice_line(text: str, *, allow_ascii_only: bool = True) -> bool:
+    """Hard gatekeeper for `voice_language == 'ja'`: blocks Chinese (and untagged EN) from leaking into TTS!
 
     - Excludes U+30FB (`・` middle dot often used in Chinese lists/titles) from kana detection.
-    - Pure ASCII/Latin phrases (e.g. 'El Psy Kongroo', 'OK') are allowed.
-    - Any line containing CJK ideographs MUST contain real Hiragana (U+3041..U+3096) or Katakana (U+30A1..U+30FA).
+    - When `allow_ascii_only=True` (explicit `[ja:...]` tag), short Latin phrases like 'El Psy Kongroo' pass.
+    - When `allow_ascii_only=False` (untagged fallback `text_chunk` on `en` locale), real kana is REQUIRED
+      so omitted `[ja:...]` English lines trigger `_translate_line_to_kurisu_ja`.
     """
     cleaned = clean_spoken_text(text)
     if not cleaned:
@@ -95,6 +107,8 @@ def _is_valid_japanese_voice_line(text: str) -> bool:
     )
     if has_real_kana:
         return True
+    if not allow_ascii_only:
+        return False
     has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in cleaned)
     return not has_cjk
 
@@ -192,7 +206,13 @@ class MultiModelRouter:
         self.tts_service: TTSService = tts_service or TTSService(config)
         self._history: deque[_TurnRecord] = deque(maxlen=history_turns)
         self.last_route: RouteResult | None = None
+        self._dynamic_tool_keywords_fn: Callable[[], list[str]] | None = None
         self.on_voice_line_emitted: Callable[[str, str | None, str], None] | None = None
+        self.on_proactive_recorded: Callable[[str, str], None] | None = None
+
+    def set_dynamic_tool_keywords_fn(self, fn: Callable[[], list[str]]) -> None:
+        """Register callable returning active MCP server/tool keywords for Slot D routing."""
+        self._dynamic_tool_keywords_fn = fn
 
     def set_memory_provider(self, provider: MemoryContextProvider) -> None:
         """Mount WP-2.2 four-layer memory engine seamlessly without touching router logic."""
@@ -204,8 +224,11 @@ class MultiModelRouter:
 
     def record_proactive_turn(self, note: str, assistant_text: str) -> None:
         """Append proactive chatter to Layer 0 RAM history ONLY (never long-term SQLite)."""
-        if assistant_text.strip():
-            self._history.append(_TurnRecord(user=note, assistant=assistant_text.strip()))
+        clean = assistant_text.strip()
+        if clean:
+            self._history.append(_TurnRecord(user=note, assistant=clean))
+            if self.on_proactive_recorded is not None:
+                self.on_proactive_recorded(note, clean)
 
     async def emit_single_perform(
         self,
@@ -227,11 +250,12 @@ class MultiModelRouter:
             tts_cfg = self.config.get_tts_config()
             voice_lang = str(tts_cfg.get("voice_language") or "ja").strip().lower()
             if voice_lang == "ja":
-                if spoken_text and _is_valid_japanese_voice_line(spoken_text):
+                allow_ascii_fallback = self._active_locale() != "en"
+                if spoken_text and _is_valid_japanese_voice_line(spoken_text, allow_ascii_only=True):
                     voice_line = spoken_text.strip()
                 elif not clean_spoken_text(text):
                     voice_line = ""
-                elif _is_valid_japanese_voice_line(text):
+                elif _is_valid_japanese_voice_line(text, allow_ascii_only=allow_ascii_fallback):
                     voice_line = clean_spoken_text(text)
                 else:
                     translated = await self._translate_line_to_kurisu_ja(text.strip())
@@ -268,19 +292,23 @@ class MultiModelRouter:
             ),
         )
 
+    def _active_locale(self) -> str:
+        return self.config.resolve_active_locale()
+
     async def generate_fullscreen_confirm_text(self, app_name: str) -> str:
         """Ask Slot C for a brief in-character fullscreen question; fallback to template."""
-        fallback = build_confirm_prompt_text(app_name, persona_store=self.persona_store)
+        loc = self._active_locale()
+        fallback = build_confirm_prompt_text(app_name, persona_store=self.persona_store, locale=loc)
         if not self.config.has_any_api_key():
             return fallback
         messages = [
             ChatMessage(
                 role="system",
                 content=build_fullscreen_confirm_llm_prompt(
-                    app_name, persona_store=self.persona_store
+                    app_name, persona_store=self.persona_store, locale=loc
                 ),
             ),
-            ChatMessage(role="user", content=f"程序名：{app_name}"),
+            ChatMessage(role="user", content=f"App: {app_name}" if loc == "en" else (f"アプリ名：{app_name}" if loc == "ja" else f"程序名：{app_name}")),
         ]
         try:
             async with asyncio.timeout(5.0):
@@ -304,6 +332,7 @@ class MultiModelRouter:
         if not self.config.has_any_api_key() or not mosaic_png_b64:
             return ProactiveReply(silent=True)
 
+        loc = self._active_locale()
         tts_cfg = self.config.get_tts_config()
         use_ja = (
             self.tts_service.active_mode() != "bubble_only"
@@ -315,17 +344,23 @@ class MultiModelRouter:
             banter_frequency=banter_frequency,
             persona_store=self.persona_store,
             japanese_voice=use_ja,
+            locale=loc,
+        )
+        user_vision_prompt = (
+            ("Check this gameplay/focus timeline mosaic." if companion_mode else "Check this desktop timeline mosaic.")
+            if loc == "en"
+            else (
+                ("このゲーム・作業タイムラインを見て。" if companion_mode else "この画面タイムラインを見て。")
+                if loc == "ja"
+                else ("请看当前游戏/专注时间线拼图。" if companion_mode else "请看这张内存时间线拼图。")
+            )
         )
         messages = [
             ChatMessage(role="system", content=prompt),
             *self._history_messages(),
             ChatMessage(
                 role="user",
-                content=(
-                    "请看这张内存时间线拼图。"
-                    if not companion_mode
-                    else "请看当前游戏/专注时间线拼图。"
-                ),
+                content=user_vision_prompt,
                 images=[ImagePart(mime_type="image/png", data_b64=mosaic_png_b64)],
             ),
         ]
@@ -342,6 +377,11 @@ class MultiModelRouter:
         chunker = StreamingBubbleChunker()
         segs = list(chunker.feed(raw))
         segs.extend(chunker.finish())
+        # Safety backfill when locale == "ja" and LLM emitted `[ja:日本語]` with empty outer text.
+        if loc == "ja":
+            for s in segs:
+                if not s.text.strip() and s.spoken_text:
+                    s.text = s.spoken_text
         clean_text = "".join(s.text for s in segs).strip()
         if not clean_text or "[SILENT]" in clean_text.upper():
             return ProactiveReply(silent=True)
@@ -424,13 +464,13 @@ class MultiModelRouter:
                 )
         raise RuntimeError(f"All candidates failed for slot {slot_name!r}: {last_err}")
 
-    async def _translate_line_to_kurisu_ja(self, chinese_line: str) -> str:
+    async def _translate_line_to_kurisu_ja(self, source_line: str) -> str:
         """Safety-net converter when `voice_language == 'ja'` and an LLM chunk omitted `[ja:...]`."""
-        cleaned = clean_spoken_text(chinese_line)
+        cleaned = clean_spoken_text(source_line)
         if not cleaned:
             return ""
         sys_prompt = (
-            "你是《命运石之门》牧濑红莉栖日语台词翻译器。无论输入是陈述句还是反问句，都【只把输入句子本身翻译成地道自然的日语口语】（必须包含日文假名，严禁回答问题，严禁输出中文，不要任何括号、引号、解释或前缀）。"
+            "你是《命运石之门》牧濑红莉栖日语台词翻译器。无论输入是中文还是英文、陈述句还是反问句，都【只把输入句子本身翻译成地道自然的日语口语】（必须包含日文假名，严禁回答问题，严禁输出中文或整句英文，不要任何括号、引号、解释或前缀）。"
         )
         messages = [
             ChatMessage(role="system", content=sys_prompt),
@@ -472,14 +512,23 @@ class MultiModelRouter:
         status: str = "completed",
     ) -> tuple[str, str | None]:
         """Turn background task output into concise spoken Kurisu prose (plus optional Japanese voice line)."""
-        base = (raw_summary or f"后台任务「{task_title}」已完成。").strip()
-        # Short direct action results (e.g. save_markdown_note, organize_directory_files, or cancelled/failed)
-        # are already clean 1-sentence spoken lines.
+        loc = self._active_locale()
+        default_base = (
+            f"Background task \"{task_title}\" finished."
+            if loc == "en"
+            else (f"バックグラウンド作業「{task_title}」が完了しました。" if loc == "ja" else f"后台任务「{task_title}」已完成。")
+        )
+        base = (raw_summary or default_base).strip()
         if status != "completed" or tool_name in ("save_markdown_note", "organize_directory_files") or len(base) <= 72:
             return self._strip_markdown_decorations(base)[:160], None
 
         if not self.config.has_any_api_key():
-            return f"「{task_title}」看完了，重点是：{self._strip_markdown_decorations(base)[:120]}", None
+            stripped = self._strip_markdown_decorations(base)[:120]
+            if loc == "en":
+                return f"Finished \"{task_title}\" — key takeaways: {stripped}", None
+            if loc == "ja":
+                return f"「{task_title}」を確認したわ。要点はこんな感じ：{stripped}", None
+            return f"「{task_title}」看完了，重点是：{stripped}", None
 
         messages = [
             ChatMessage(
@@ -487,9 +536,17 @@ class MultiModelRouter:
                 content=build_bg_task_report_prompt(
                     task_title,
                     persona_store=self.persona_store,
+                    locale=loc,
                 ),
             ),
-            ChatMessage(role="user", content=f"提取要点：\n{base[:1200]}"),
+            ChatMessage(
+                role="user",
+                content=(
+                    f"Key points:\n{base[:1200]}"
+                    if loc == "en"
+                    else (f"要点：\n{base[:1200]}" if loc == "ja" else f"提取要点：\n{base[:1200]}")
+                ),
+            ),
         ]
         try:
             async with asyncio.timeout(12.0):
@@ -497,16 +554,21 @@ class MultiModelRouter:
             chunker = StreamingBubbleChunker()
             segs = list(chunker.feed(res.text))
             segs.extend(chunker.finish())
-            clean_zh = self._strip_markdown_decorations("".join(s.text for s in segs))
-            if clean_zh:
-                return clean_zh[:180], None
+            clean_out = self._strip_markdown_decorations("".join(s.text for s in segs))
+            if clean_out:
+                return clean_out[:180], None
         except Exception as exc:
             logger.debug("Background task spoken phrasing fell back to plain summary: %s", exc)
-        return f"「{task_title}」已经读完记进实验笔记了，核心是：{self._strip_markdown_decorations(base)[:120]}", None
+        stripped = self._strip_markdown_decorations(base)[:120]
+        if loc == "en":
+            return f"Saved \"{task_title}\" to your Lab Notebook — highlights: {stripped}", None
+        if loc == "ja":
+            return f"「{task_title}」を実験ノートにまとめておいたわ。要点は：{stripped}", None
+        return f"「{task_title}」已经读完记进实验笔记了，核心是：{stripped}", None
 
     async def _condense_text(self, raw_text: str, target_chars: int) -> tuple[str, int]:
         """Run stateless Slot A (fast_gate) condenser with NO parent conversation history."""
-        sys_prompt = build_fast_condenser_prompt(target_chars)
+        sys_prompt = build_fast_condenser_prompt(target_chars, locale=self._active_locale())
         messages = [
             ChatMessage(role="system", content=sys_prompt),
             ChatMessage(role="user", content=raw_text),
@@ -536,7 +598,13 @@ class MultiModelRouter:
         tool_defs = self.tool_registry.definitions()
         recent_history = self._history_messages()[-8:]
         messages: list[ChatMessage] = [
-            ChatMessage(role="system", content=build_tool_planner_prompt(memory_context=memory_context)),
+            ChatMessage(
+                role="system",
+                content=build_tool_planner_prompt(
+                    memory_context=memory_context,
+                    locale=self._active_locale(),
+                ),
+            ),
             *recent_history,
             ChatMessage(role="user", content=user_text),
         ]
@@ -564,7 +632,7 @@ class MultiModelRouter:
             )
             all_background_ok = bool(result.tool_calls)
             for tc in result.tool_calls:
-                ok, output = self.tool_registry.execute(tc.name, tc.arguments)
+                ok, output = await self.tool_registry.execute_async(tc.name, tc.arguments)
                 if ok:
                     consecutive_failures = 0
                     try:
@@ -641,7 +709,14 @@ class MultiModelRouter:
         raise RuntimeError(f"All candidates failed for slot {slot_name!r}: {last_err}")
 
     def needs_tool_planner(self, text: str) -> bool:
-        return bool(_TOOL_INTENT_RE.search(text))
+        if _TOOL_INTENT_RE.search(text):
+            return True
+        if self._dynamic_tool_keywords_fn is not None and text:
+            low = text.lower()
+            for kw in self._dynamic_tool_keywords_fn():
+                if kw and kw in low:
+                    return True
+        return False
 
     async def stream_chat_events(
         self,
@@ -671,8 +746,9 @@ class MultiModelRouter:
             payload=AssistantStatePayload(status="thinking"),
         )
 
+        active_loc = self._active_locale()
         if not self.config.has_any_api_key():
-            missing_text = get_missing_key_reply(self.persona_store)
+            missing_text = get_missing_key_reply(self.persona_store, locale=active_loc)
             total_ms = round((time.perf_counter() - t0) * 1000, 2)
             self.last_route = RouteResult(
                 channel="missing_key",
@@ -734,6 +810,7 @@ class MultiModelRouter:
                         memory_context=memory_context,
                         persona_store=self.persona_store,
                         japanese_voice=use_japanese_voice,
+                        locale=active_loc,
                     ),
                 ),
                 *self._history_messages(),
@@ -783,6 +860,7 @@ class MultiModelRouter:
                         condensed_context=condensed_context,
                         persona_store=self.persona_store,
                         japanese_voice=use_japanese_voice,
+                        locale=active_loc,
                     ),
                 ),
                 *self._history_messages(),
@@ -828,11 +906,12 @@ class MultiModelRouter:
                 and self.tts_service.active_mode() != "bubble_only"
             ):
                 if use_japanese_voice:
-                    if spoken_text and _is_valid_japanese_voice_line(spoken_text):
+                    allow_ascii_fallback = active_loc != "en"
+                    if spoken_text and _is_valid_japanese_voice_line(spoken_text, allow_ascii_only=True):
                         voice_line = spoken_text.strip()
                     elif not clean_spoken_text(text_chunk):
                         voice_line = ""
-                    elif _is_valid_japanese_voice_line(text_chunk):
+                    elif _is_valid_japanese_voice_line(text_chunk, allow_ascii_only=allow_ascii_fallback):
                         voice_line = text_chunk.strip()
                     else:
                         translated = await self._translate_line_to_kurisu_ja(text_chunk.strip())
@@ -852,6 +931,8 @@ class MultiModelRouter:
                                 is_final=True,
                             ),
                         )
+                    if self.on_voice_line_emitted is not None:
+                        self.on_voice_line_emitted(text_chunk, voice_line, utt_id)
                     tts_res = await self.tts_service.synthesize_chunk(
                         voice_line,
                         expression=active_expression,
@@ -905,6 +986,8 @@ class MultiModelRouter:
                     if not _still_current():
                         interrupted = True
                         return
+                    if active_loc == "ja" and not seg.text.strip() and seg.spoken_text:
+                        seg.text = seg.spoken_text
                     if not speaking_emitted:
                         speaking_emitted = True
                         yield AssistantStateMessage(
@@ -932,6 +1015,8 @@ class MultiModelRouter:
                 if not _still_current():
                     interrupted = True
                     return
+                if active_loc == "ja" and not seg.text.strip() and seg.spoken_text:
+                    seg.text = seg.spoken_text
                 if not speaking_emitted:
                     speaking_emitted = True
                     yield AssistantStateMessage(
@@ -986,7 +1071,7 @@ class MultiModelRouter:
             if not _still_current():
                 interrupted = True
                 return
-            err_text = get_all_slots_failed_reply(self.persona_store)
+            err_text = get_all_slots_failed_reply(self.persona_store, locale=active_loc)
             logger.error("Router failed across all candidates on channel=%s: %s", channel, exc)
             total_ms = round((time.perf_counter() - t0) * 1000, 2)
             self.last_route = RouteResult(

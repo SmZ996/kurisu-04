@@ -9,10 +9,18 @@ import type {
   SttQuickMode
 } from '../shared/ipc';
 import type { FpsOption, TtsMode } from '../shared/protocol';
+import {
+  formatLocaleDisplayName,
+  t,
+  type LocalePreference,
+  type SupportedLocale
+} from '../shared/i18n';
 
 export interface TrayCallbacks {
   onToggleInputWindow: () => void;
+  onToggleNotebookWindow: () => void;
   onOpenSettings: (tab: SettingsTabName) => void;
+  onSetLocalePreference: (preference: LocalePreference) => void;
   onSetFps: (fps: FpsOption) => void;
   onToggleLock: () => void;
   onToggleProactiveScreen: () => void;
@@ -29,45 +37,47 @@ export interface TrayCallbacks {
   onQuit: () => void;
 }
 
-function formatTtsModeShort(mode: TtsMode): string {
+function formatTtsModeShort(mode: TtsMode, locale: SupportedLocale): string {
   switch (mode) {
     case 'fish_audio':
-      return 'Fish Audio';
+      return t(locale, 'tray.voice.short.fish');
     case 'gpt_sovits':
-      return 'GPT-SoVITS';
+      return t(locale, 'tray.voice.short.sovits');
     default:
-      return '纯气泡';
+      return t(locale, 'tray.voice.short.bubble');
   }
 }
 
-function formatBanterFrequencyShort(freq: BanterFrequency): string {
+function formatBanterFrequencyShort(freq: BanterFrequency, locale: SupportedLocale): string {
   switch (freq) {
     case 'high':
-      return '高频活泼';
+      return t(locale, 'tray.banter.short.high');
     case 'quiet':
-      return '安静克制';
+      return t(locale, 'tray.banter.short.quiet');
     default:
-      return '标准自然';
+      return t(locale, 'tray.banter.short.normal');
   }
 }
 
-function formatSttStatusShort(state: DesktopStateSnapshot): string {
-  if (!state.sttEnabled) return '关闭';
-  return state.sttMode === 'ptt' ? '按键说话' : '自动识别';
+function formatSttStatusShort(state: DesktopStateSnapshot, locale: SupportedLocale): string {
+  if (!state.sttEnabled) return t(locale, 'tray.stt.short.off');
+  return state.sttMode === 'ptt'
+    ? t(locale, 'tray.stt.short.ptt')
+    : t(locale, 'tray.stt.short.auto');
 }
 
-function formatBackendStatusLabel(status: BackendStatus): string {
+function formatBackendStatusLabel(status: BackendStatus, locale: SupportedLocale): string {
   switch (status) {
     case 'managed':
-      return '后端核心：运行中 (托管)';
+      return t(locale, 'tray.backend.managed');
     case 'external':
-      return '后端核心：运行中 (外部)';
+      return t(locale, 'tray.backend.external');
     case 'starting':
-      return '后端核心：启动中...';
+      return t(locale, 'tray.backend.starting');
     case 'disabled':
-      return '后端核心：已禁用 (纯前端冒烟)';
+      return t(locale, 'tray.backend.disabled');
     default:
-      return '后端核心：未连接';
+      return t(locale, 'tray.backend.disconnected');
   }
 }
 
@@ -107,17 +117,20 @@ export class KurisuTrayManager {
   private readonly callbacks: TrayCallbacks;
   private inputShortcutLabel: string;
   private restoreShortcutLabel: string;
+  private notebookShortcutLabel: string;
 
   constructor(
     repoRoot: string,
     initialState: DesktopStateSnapshot,
     callbacks: TrayCallbacks,
     inputShortcutLabel = 'Alt+Space',
-    restoreShortcutLabel = 'Ctrl+Alt+K'
+    restoreShortcutLabel = 'Ctrl+Alt+K',
+    notebookShortcutLabel = 'Ctrl+Alt+N'
   ) {
     this.callbacks = callbacks;
     this.inputShortcutLabel = inputShortcutLabel;
     this.restoreShortcutLabel = restoreShortcutLabel;
+    this.notebookShortcutLabel = notebookShortcutLabel;
     this.tray = new Tray(createTrayIcon(repoRoot));
     this.tray.setToolTip('Kurisu 04 · Amadeus Desktop Companion');
     this.tray.on('double-click', () => {
@@ -135,21 +148,28 @@ export class KurisuTrayManager {
   }
 
   rebuildMenu(state: DesktopStateSnapshot): void {
+    const loc: SupportedLocale = state.locale || 'zh-CN';
+    this.tray.setToolTip(t(loc, 'tray.tooltip'));
     const shortcutSuffix = this.inputShortcutLabel ? ` (${this.inputShortcutLabel})` : '';
     const restoreSuffix = this.restoreShortcutLabel ? ` / ${this.restoreShortcutLabel}` : '';
+    const notebookSuffix = this.notebookShortcutLabel ? ` (${this.notebookShortcutLabel})` : '';
+    const langCurrent =
+      state.localePreference === 'auto'
+        ? `Auto · ${formatLocaleDisplayName(loc)}`
+        : formatLocaleDisplayName(loc);
     const template: Electron.MenuItemConstructorOptions[] = [
       {
-        label: 'Kurisu 04 · Amadeus 桌面助手',
+        label: t(loc, 'tray.header'),
         enabled: false
       },
       {
-        label: formatBackendStatusLabel(state.backendStatus),
+        label: formatBackendStatusLabel(state.backendStatus, loc),
         enabled: false
       },
       ...(state.backendStatus === 'disconnected'
         ? [
             {
-              label: '重新连接 / 拉起后端核心',
+              label: t(loc, 'tray.reconnectBackend'),
               click: () => this.callbacks.onReconnectBackend()
             }
           ]
@@ -157,42 +177,75 @@ export class KurisuTrayManager {
       { type: 'separator' },
       {
         label: state.inputVisible
-          ? `收起聊天框${shortcutSuffix}`
-          : `打开聊天框${shortcutSuffix}`,
+          ? t(loc, 'tray.closeInput', { suffix: shortcutSuffix })
+          : t(loc, 'tray.openInput', { suffix: shortcutSuffix }),
         click: () => this.callbacks.onToggleInputWindow()
       },
       {
-        label: '人设与提示词调校…',
+        label: t(loc, 'tray.notebook', { suffix: notebookSuffix }),
+        click: () => this.callbacks.onToggleNotebookWindow()
+      },
+      {
+        label: t(loc, 'tray.settings.persona'),
         click: () => this.callbacks.onOpenSettings('persona')
       },
       {
-        label: 'API 与模型分工设置…',
+        label: t(loc, 'tray.settings.api'),
         click: () => this.callbacks.onOpenSettings('api')
       },
       {
-        label: '语音与听觉设置（TTS / STT）…',
+        label: t(loc, 'tray.settings.audio'),
         click: () => this.callbacks.onOpenSettings('audio')
       },
       {
-        label: '记忆库查看与调整…',
+        label: t(loc, 'tray.settings.memory'),
         click: () => this.callbacks.onOpenSettings('memory')
       },
       {
-        label: '实用工具与安全设置…',
+        label: t(loc, 'tray.settings.tools'),
         click: () => this.callbacks.onOpenSettings('tools')
+      },
+      {
+        label: t(loc, 'tray.language.menu', { current: langCurrent }),
+        submenu: [
+          {
+            label: t(loc, 'tray.language.auto'),
+            type: 'radio',
+            checked: state.localePreference === 'auto',
+            click: () => this.callbacks.onSetLocalePreference('auto')
+          },
+          {
+            label: t(loc, 'tray.language.zh'),
+            type: 'radio',
+            checked: state.localePreference === 'zh-CN',
+            click: () => this.callbacks.onSetLocalePreference('zh-CN')
+          },
+          {
+            label: t(loc, 'tray.language.en'),
+            type: 'radio',
+            checked: state.localePreference === 'en',
+            click: () => this.callbacks.onSetLocalePreference('en')
+          },
+          {
+            label: t(loc, 'tray.language.ja'),
+            type: 'radio',
+            checked: state.localePreference === 'ja',
+            click: () => this.callbacks.onSetLocalePreference('ja')
+          }
+        ]
       },
       { type: 'separator' },
       {
-        label: `帧率模式 (当前 ${state.fps} FPS)`,
+        label: t(loc, 'tray.fps.menu', { fps: state.fps }),
         submenu: [
           {
-            label: '60 FPS (丝滑)',
+            label: t(loc, 'tray.fps.60'),
             type: 'radio',
             checked: state.fps === 60,
             click: () => this.callbacks.onSetFps(60)
           },
           {
-            label: '30 FPS (省电/游戏低占)',
+            label: t(loc, 'tray.fps.30'),
             type: 'radio',
             checked: state.fps === 30,
             click: () => this.callbacks.onSetFps(30)
@@ -200,34 +253,36 @@ export class KurisuTrayManager {
         ]
       },
       {
-        label: '位置锁定（全穿透防误触）',
+        label: t(loc, 'tray.lockClickThrough'),
         type: 'checkbox',
         checked: state.lockedClickThrough,
         click: () => this.callbacks.onToggleLock()
       },
       {
-        label: '主动看屏陪伴（内存差分零落盘）',
+        label: t(loc, 'tray.proactiveScreen'),
         type: 'checkbox',
         checked: state.proactiveScreen,
         click: () => this.callbacks.onToggleProactiveScreen()
       },
       {
-        label: `看屏吐槽频率 (当前 ${formatBanterFrequencyShort(state.banterFrequency)})`,
+        label: t(loc, 'tray.banter.menu', {
+          freq: formatBanterFrequencyShort(state.banterFrequency, loc)
+        }),
         submenu: [
           {
-            label: '高频活泼（约 25~35 秒 · 随时搭话）',
+            label: t(loc, 'tray.banter.high'),
             type: 'radio',
             checked: state.banterFrequency === 'high',
             click: () => this.callbacks.onSetBanterFrequency('high')
           },
           {
-            label: '标准自然（约 40~65 秒 · 推荐）',
+            label: t(loc, 'tray.banter.normal'),
             type: 'radio',
             checked: state.banterFrequency === 'normal',
             click: () => this.callbacks.onSetBanterFrequency('normal')
           },
           {
-            label: '安静克制（约 90~180 秒 · 少话陪伴）',
+            label: t(loc, 'tray.banter.quiet'),
             type: 'radio',
             checked: state.banterFrequency === 'quiet',
             click: () => this.callbacks.onSetBanterFrequency('quiet')
@@ -235,78 +290,80 @@ export class KurisuTrayManager {
         ]
       },
       {
-        label: `语音模式 (当前 ${formatTtsModeShort(state.ttsMode)})`,
+        label: t(loc, 'tray.voice.menu', { mode: formatTtsModeShort(state.ttsMode, loc) }),
         submenu: [
           {
-            label: '纯气泡字幕（0 显存）',
+            label: t(loc, 'tray.voice.bubble'),
             type: 'radio',
             checked: state.ttsMode === 'bubble_only',
             click: () => this.callbacks.onSetTtsMode('bubble_only')
           },
           {
-            label: 'Fish Audio（在线流式）',
+            label: t(loc, 'tray.voice.fish'),
             type: 'radio',
             checked: state.ttsMode === 'fish_audio',
             click: () => this.callbacks.onSetTtsMode('fish_audio')
           },
           {
-            label: 'GPT-SoVITS（本地独显）',
+            label: t(loc, 'tray.voice.sovits'),
             type: 'radio',
             checked: state.ttsMode === 'gpt_sovits',
             click: () => this.callbacks.onSetTtsMode('gpt_sovits')
           },
           { type: 'separator' },
           {
-            label: '配置语音参数与开关…',
+            label: t(loc, 'tray.settings.audio'),
             click: () => this.callbacks.onOpenSettings('audio')
           }
         ]
       },
       {
-        label: `语音听写 (STT · 当前 ${formatSttStatusShort(state)})`,
+        label: t(loc, 'tray.stt.menu', { status: formatSttStatusShort(state, loc) }),
         submenu: [
           {
-            label: '关闭（零麦克风占用）',
+            label: t(loc, 'tray.stt.off'),
             type: 'radio',
             checked: !state.sttEnabled,
             click: () => this.callbacks.onSetSttQuickMode('off')
           },
           {
-            label: '自动识别（外放抗干扰）',
+            label: t(loc, 'tray.stt.auto'),
             type: 'radio',
             checked: state.sttEnabled && state.sttMode === 'auto',
             click: () => this.callbacks.onSetSttQuickMode('auto')
           },
           {
-            label: `按键说话（${state.sttPttHotkey || 'Alt+V'}）`,
+            label: `${t(loc, 'tray.stt.ptt')} (${state.sttPttHotkey || 'Alt+V'})`,
             type: 'radio',
             checked: state.sttEnabled && state.sttMode === 'ptt',
             click: () => this.callbacks.onSetSttQuickMode('ptt')
           },
           { type: 'separator' },
           {
-            label: '配置语音识别引擎与麦克风…',
+            label: t(loc, 'tray.settings.audio'),
             click: () => this.callbacks.onOpenSettings('audio')
           }
         ]
       },
       { type: 'separator' },
       {
-        label: state.mockPanelVisible ? '隐藏本地 Mock 调试面板' : '显示本地 Mock 调试面板',
+        label: t(loc, 'tray.mockPanel'),
+        type: 'checkbox',
+        checked: state.mockPanelVisible,
         click: () => this.callbacks.onToggleMockPanel()
       },
       {
-        label: '重置视角与窗口大小',
+        label: t(loc, 'tray.resetView'),
         click: () => this.callbacks.onResetView()
       },
       {
-        label: '停靠右下角安全位',
+        label: t(loc, 'tray.moveToCorner'),
         click: () => this.callbacks.onMoveToCorner()
       },
       ...(state.companionMode
         ? [
             {
-              label: '退出游戏陪玩模式（恢复常规交互）',
+              label: t(loc, 'tray.exitCompanion'),
               click: () => this.callbacks.onExitCompanionMode()
             }
           ]
@@ -314,19 +371,19 @@ export class KurisuTrayManager {
       ...(state.hibernated
         ? [
             {
-              label: `唤醒红莉栖（恢复显示${restoreSuffix}）`,
+              label: t(loc, 'tray.wakeRestore', { suffix: restoreSuffix }),
               click: () => this.callbacks.onRestoreShow()
             }
           ]
         : [
             {
-              label: `安静暂退隐藏（0 显存休眠${restoreSuffix}）`,
+              label: t(loc, 'tray.sleepHibernate', { suffix: restoreSuffix }),
               click: () => this.callbacks.onSleepHibernate()
             }
           ]),
       { type: 'separator' },
       {
-        label: '退出 Kurisu 04',
+        label: t(loc, 'tray.quit'),
         click: () => this.callbacks.onQuit()
       }
     ];

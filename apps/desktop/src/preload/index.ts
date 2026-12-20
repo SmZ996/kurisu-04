@@ -33,8 +33,23 @@ import {
   type SttTestResult,
   type OpenToolsFolderResult,
   type ToolsSettingsData,
-  type ToolsSettingsView
+  type ToolsSettingsView,
+  type NotebookOpenOptions,
+  type NotebookArtifactsListView,
+  type NotebookArtifactDetailView,
+  type NotebookArtifactMutatePayload,
+  type NotebookArtifactMutateResult,
+  type NotebookHistoryView,
+  type NotebookTasksView,
+  type NotebookTodoMutatePayload,
+  type NotebookPomodoroMutatePayload,
+  type McpSettingsView,
+  type McpSettingsSavePayload,
+  type McpProbePayload,
+  type McpProbeResult,
+  type LocaleSettingsView
 } from '../shared/ipc';
+import type { LocalePreference } from '../shared/i18n';
 import type { PendingAttachment } from '../shared/attachments';
 import type { ConfirmChoice, FpsOption, TtsMode, WindowAction } from '../shared/protocol';
 
@@ -332,6 +347,97 @@ const bridge: KurisuDesktopBridge = {
 
   openToolsFolder: (dirPath: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.OPEN_TOOLS_FOLDER, dirPath) as Promise<OpenToolsFolderResult>,
+
+  openNotebookWindow: (opts?: NotebookOpenOptions) => {
+    ipcRenderer.send(IPC_CHANNELS.OPEN_NOTEBOOK_WINDOW, opts);
+  },
+
+  toggleNotebookWindow: (opts?: NotebookOpenOptions) => {
+    ipcRenderer.send(IPC_CHANNELS.TOGGLE_NOTEBOOK_WINDOW, opts);
+  },
+
+  closeNotebookWindow: () => {
+    ipcRenderer.send(IPC_CHANNELS.CLOSE_NOTEBOOK_WINDOW);
+  },
+
+  onNotebookNavigate: (cb: (opts: NotebookOpenOptions) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, opts: NotebookOpenOptions) => {
+      cb(opts);
+    };
+    ipcRenderer.on(IPC_CHANNELS.NOTEBOOK_NAVIGATE, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.NOTEBOOK_NAVIGATE, listener);
+  },
+
+  getNotebookArtifacts: (query?: string, limit?: number) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.GET_NOTEBOOK_ARTIFACTS,
+      query,
+      limit
+    ) as Promise<NotebookArtifactsListView>,
+
+  getNotebookArtifactDetail: (artifactId: string) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.GET_NOTEBOOK_ARTIFACT_DETAIL,
+      artifactId
+    ) as Promise<NotebookArtifactDetailView>,
+
+  mutateNotebookArtifact: (payload: NotebookArtifactMutatePayload) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.MUTATE_NOTEBOOK_ARTIFACT,
+      payload
+    ) as Promise<NotebookArtifactMutateResult>,
+
+  getNotebookHistory: (query?: string, limit?: number) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.GET_NOTEBOOK_HISTORY,
+      query,
+      limit
+    ) as Promise<NotebookHistoryView>,
+
+  clearNotebookHistory: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.CLEAR_NOTEBOOK_HISTORY) as Promise<{
+      ok: boolean;
+      error?: string;
+    }>,
+
+  getNotebookTasks: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_NOTEBOOK_TASKS) as Promise<NotebookTasksView>,
+
+  mutateNotebookTodo: (payload: NotebookTodoMutatePayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.MUTATE_NOTEBOOK_TODO, payload) as Promise<NotebookTasksView>,
+
+  mutateNotebookPomodoro: (payload: NotebookPomodoroMutatePayload) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.MUTATE_NOTEBOOK_POMODORO,
+      payload
+    ) as Promise<NotebookTasksView>,
+
+  getMcpSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_MCP_SETTINGS) as Promise<McpSettingsView>,
+
+  saveMcpSettings: (payload: McpSettingsSavePayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SAVE_MCP_SETTINGS, payload) as Promise<McpSettingsView>,
+
+  probeMcpServer: (payload: McpProbePayload) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PROBE_MCP_SERVER, payload) as Promise<McpProbeResult>,
+
+  getLocaleSettings: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.GET_LOCALE_SETTINGS) as Promise<LocaleSettingsView>,
+
+  setLocalePreference: (preference: LocalePreference, syncBuiltinPersona = true) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.SET_LOCALE_PREFERENCE,
+      preference,
+      syncBuiltinPersona
+    ) as Promise<LocaleSettingsView>,
+
+  onLocaleChanged: (cb: (view: LocaleSettingsView) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, view: LocaleSettingsView) => {
+      cb(view);
+    };
+    ipcRenderer.on(IPC_CHANNELS.LOCALE_CHANGED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.LOCALE_CHANGED, listener);
+  },
 
   reportSmokeStatus: (status) => {
     ipcRenderer.send(IPC_CHANNELS.SMOKE_STATUS, status);

@@ -419,9 +419,15 @@ async def web_search_and_read(
             if snippet:
                 pages.append({"title": item.get("title") or raw_u, "url": raw_u, "content": snippet})
 
-        report_title = f"{target[:36]} · 检索简报"
+        loc = config.resolve_active_locale()
+        report_title = (
+            f"{target[:36]} · Research Brief"
+            if loc == "en"
+            else (f"{target[:36]}・検索レポート" if loc == "ja" else f"{target[:36]} · 检索简报")
+        )
         source_ref = f"search:{provider}:{target}"
 
+    loc = config.resolve_active_locale()
     sections: list[str] = [f"# {report_title}", ""]
     combined_for_summary: list[str] = []
     for idx, page in enumerate(pages, start=1):
@@ -433,15 +439,30 @@ async def web_search_and_read(
                 excerpt = excerpt[:400]
         else:
             excerpt = excerpt[:800]
+        empty_note = (
+            "(Could not extract page body)"
+            if loc == "en"
+            else ("（本文を取得できませんでした）" if loc == "ja" else "（未能提取正文）")
+        )
         sections.append(f"## {idx}. [{page['title']}]({page['url']})")
-        sections.append(excerpt or "（未能提取正文）")
+        sections.append(excerpt or empty_note)
         sections.append("")
         combined_for_summary.append(f"{page['title']}: {excerpt[:200]}")
 
     if not pages:
-        sections.append("未检索到可提取的公开网页结果。")
+        sections.append(
+            "No extractable public web results found."
+            if loc == "en"
+            else ("取得できる公開 Web 結果が見つかりませんでした。" if loc == "ja" else "未检索到可提取的公开网页结果。")
+        )
 
-    summary = "；".join(combined_for_summary)[:240] or f"已完成「{target}」检索，暂无可用摘要。"
+    fallback_sum = (
+        f"Finished searching \"{target}\", no excerpt available."
+        if loc == "en"
+        else (f"「{target}」を検索しましたが要約はありません。" if loc == "ja" else f"已完成「{target}」检索，暂无可用摘要。")
+    )
+    sep = "; " if loc == "en" else "；"
+    summary = sep.join(combined_for_summary)[:240] or fallback_sum
     return {
         "title": report_title,
         "kind": "web_research",
@@ -463,6 +484,7 @@ async def read_local_document(
     max_chars: int = 24000,
     condense_fn: CondenseFn | None = None,
     on_progress: ProgressFn | None = None,
+    locale: str = "zh-CN",
 ) -> dict[str, Any]:
     """Read local text/markdown/code/PDF document safely (read-only) and condense via Slot A."""
     p = Path((file_path or "").strip()).expanduser()
@@ -519,14 +541,33 @@ async def read_local_document(
     else:
         summary = raw_text[:600]
 
-    title = f"文档速读：{p.name}"
-    markdown = (
-        f"# {title}\n\n"
-        f"- 来源路径：`{p.resolve()}` {page_note}\n"
-        f"- 提取字符数：{len(raw_text)}\n\n"
-        f"## 核心要点\n\n{summary}\n\n"
-        f"## 原文摘录\n\n```\n{raw_text[:2000]}\n```\n"
-    )
+    if locale == "en":
+        title = f"Document Summary: {p.name}"
+        markdown = (
+            f"# {title}\n\n"
+            f"- Source: `{p.resolve()}` {page_note}\n"
+            f"- Extracted chars: {len(raw_text)}\n\n"
+            f"## Key Takeaways\n\n{summary}\n\n"
+            f"## Excerpt\n\n```\n{raw_text[:2000]}\n```\n"
+        )
+    elif locale == "ja":
+        title = f"ドキュメント要約：{p.name}"
+        markdown = (
+            f"# {title}\n\n"
+            f"- 参照元：`{p.resolve()}` {page_note}\n"
+            f"- 抽出文字数：{len(raw_text)}\n\n"
+            f"## 要点\n\n{summary}\n\n"
+            f"## 抜粋\n\n```\n{raw_text[:2000]}\n```\n"
+        )
+    else:
+        title = f"文档速读：{p.name}"
+        markdown = (
+            f"# {title}\n\n"
+            f"- 来源路径：`{p.resolve()}` {page_note}\n"
+            f"- 提取字符数：{len(raw_text)}\n\n"
+            f"## 核心要点\n\n{summary}\n\n"
+            f"## 原文摘录\n\n```\n{raw_text[:2000]}\n```\n"
+        )
     return {
         "title": title,
         "kind": "doc_summary",
@@ -691,14 +732,33 @@ async def save_markdown_note(
     if not target.is_relative_to(base_dir):
         raise ValueError("笔记路径越界，已拦截")
 
-    preview = (
-        f"目标目录：{base_dir}\n"
-        f"拟创建文件：{safe_name}\n"
-        f"内容长度：{len(content)} 字符\n"
-        "请按 F8 批准写入，或按 F9 取消。"
-    )
+    loc = config.resolve_active_locale()
+    if loc == "en":
+        preview = (
+            f"Target directory: {base_dir}\n"
+            f"File to create: {safe_name}\n"
+            f"Content length: {len(content)} chars\n"
+            "Press F8 to approve writing, or F9 to cancel."
+        )
+        action_title = "Save Lab Note"
+    elif loc == "ja":
+        preview = (
+            f"保存先ディレクトリ：{base_dir}\n"
+            f"作成予定ファイル：{safe_name}\n"
+            f"文字数：{len(content)} 文字\n"
+            "F8 で保存を承認、F9 でキャンセルします。"
+        )
+        action_title = "実験ノートを保存"
+    else:
+        preview = (
+            f"目标目录：{base_dir}\n"
+            f"拟创建文件：{safe_name}\n"
+            f"内容长度：{len(content)} 字符\n"
+            "请按 F8 批准写入，或按 F9 取消。"
+        )
+        action_title = "写入实验笔记"
     approved, reason = await approval_gate.request_approval(
-        action_title="写入实验笔记",
+        action_title=action_title,
         preview_text=preview,
         target_dir=base_dir,
         on_status=on_status,
@@ -798,8 +858,31 @@ async def organize_directory_files(
         if allowed_resolved and not any(target == a or target.is_relative_to(a) for a in allowed_resolved):
             raise ValueError(f"目标目录不在允许整理的白名单内：{target}")
 
+    loc = config.resolve_active_locale()
     plan = plan_directory_organization(target)
     if not plan:
+        if loc == "en":
+            return {
+                "ok": True,
+                "approved": True,
+                "moved_count": 0,
+                "title": f"Organize folder: {target.name}",
+                "kind": "file_organize",
+                "markdown": f"# Folder Organization Report: {target.name}\n\nNo loose top-level files to sort.",
+                "source_ref": str(target),
+                "summary": f"No loose files needed organizing in {target.name}.",
+            }
+        if loc == "ja":
+            return {
+                "ok": True,
+                "approved": True,
+                "moved_count": 0,
+                "title": f"フォルダ整理：{target.name}",
+                "kind": "file_organize",
+                "markdown": f"# フォルダ整理レポート：{target.name}\n\n直下に整理対象のファイルはありません。",
+                "source_ref": str(target),
+                "summary": f"{target.name} に整理対象のファイルはなかったわ。",
+            }
         return {
             "ok": True,
             "approved": True,
@@ -811,20 +894,62 @@ async def organize_directory_files(
             "summary": f"{target.name} 没有需要整理的散乱文件。",
         }
 
-    preview_lines = [f"目标目录：{target}", f"拟归档 {len(plan)} 个文件（仅移动，不删除）："]
-    for item in plan[:8]:
-        preview_lines.append(f"- {item['name']} → {item['category']}/")
-    if len(plan) > 8:
-        preview_lines.append(f"…另 {len(plan) - 8} 个文件")
-    preview_lines.append("请按 F8 批准移动，或按 F9 取消。")
+    if loc == "en":
+        preview_lines = [f"Target directory: {target}", f"Plan to move {len(plan)} files (move only, never delete):"]
+        for item in plan[:8]:
+            preview_lines.append(f"- {item['name']} → {item['category']}/")
+        if len(plan) > 8:
+            preview_lines.append(f"...and {len(plan) - 8} more files")
+        preview_lines.append("Press F8 to approve moving, or F9 to cancel.")
+        action_title = f"Organize {len(plan)} files"
+    elif loc == "ja":
+        preview_lines = [f"対象ディレクトリ：{target}", f"{len(plan)} 件を分類移動します（削除なし）："]
+        for item in plan[:8]:
+            preview_lines.append(f"- {item['name']} → {item['category']}/")
+        if len(plan) > 8:
+            preview_lines.append(f"…ほか {len(plan) - 8} 件")
+        preview_lines.append("F8 で移動を承認、F9 でキャンセルします。")
+        action_title = f"{len(plan)} 件のファイルを整理"
+    else:
+        preview_lines = [f"目标目录：{target}", f"拟归档 {len(plan)} 个文件（仅移动，不删除）："]
+        for item in plan[:8]:
+            preview_lines.append(f"- {item['name']} → {item['category']}/")
+        if len(plan) > 8:
+            preview_lines.append(f"…另 {len(plan) - 8} 个文件")
+        preview_lines.append("请按 F8 批准移动，或按 F9 取消。")
+        action_title = f"整理归档 {len(plan)} 个文件"
 
     approved, reason = await approval_gate.request_approval(
-        action_title=f"整理归档 {len(plan)} 个文件",
+        action_title=action_title,
         preview_text="\n".join(preview_lines),
         target_dir=target,
         on_status=on_status,
     )
     if not approved:
+        if loc == "en":
+            return {
+                "ok": False,
+                "approved": False,
+                "reason": reason,
+                "moved_count": 0,
+                "title": f"Folder organization cancelled: {target.name}",
+                "kind": "file_organize",
+                "markdown": f"# Folder Organization Cancelled\n\nReason: {reason}\nDirectory: `{target}` (no files modified)",
+                "source_ref": str(target),
+                "summary": f"Cancelled organizing \"{target.name}\"; nothing was modified.",
+            }
+        if loc == "ja":
+            return {
+                "ok": False,
+                "approved": False,
+                "reason": reason,
+                "moved_count": 0,
+                "title": f"フォルダ整理キャンセル：{target.name}",
+                "kind": "file_organize",
+                "markdown": f"# フォルダ整理キャンセル\n\n理由：{reason}\n対象：`{target}`（変更なし）",
+                "source_ref": str(target),
+                "summary": f"「{target.name}」の整理をキャンセルしたわ。ファイルはそのままよ。",
+            }
         return {
             "ok": False,
             "approved": False,
@@ -837,7 +962,12 @@ async def organize_directory_files(
             "summary": f"已取消整理「{target.name}」，未改动任何文件。",
         }
 
-    moved_rows: list[str] = ["| 原文件名 | 归档目标 |", "| :--- | :--- |"]
+    if loc == "en":
+        moved_rows = ["| Original File | Destination |", "| :--- | :--- |"]
+    elif loc == "ja":
+        moved_rows = ["| 元のファイル名 | 移動先 |", "| :--- | :--- |"]
+    else:
+        moved_rows = ["| 原文件名 | 归档目标 |", "| :--- | :--- |"]
     moved_count = 0
     for item in plan:
         src = Path(item["src"])
@@ -848,6 +978,42 @@ async def organize_directory_files(
         moved_rows.append(f"| `{item['name']}` | `{item['category']}/{dest.name}` |")
         moved_count += 1
 
+    if loc == "en":
+        md = (
+            f"# Folder Organization Report: {target.name}\n\n"
+            f"- Directory: `{target}`\n"
+            f"- Files moved: {moved_count}\n\n"
+            + "\n".join(moved_rows)
+            + "\n"
+        )
+        return {
+            "ok": True,
+            "approved": True,
+            "moved_count": moved_count,
+            "title": f"Organize folder: {target.name} ({moved_count})",
+            "kind": "file_organize",
+            "markdown": md,
+            "source_ref": str(target),
+            "summary": f"Sorted {moved_count} files in {target.name}.",
+        }
+    if loc == "ja":
+        md = (
+            f"# フォルダ整理レポート：{target.name}\n\n"
+            f"- 対象ディレクトリ：`{target}`\n"
+            f"- 移動件数：{moved_count}\n\n"
+            + "\n".join(moved_rows)
+            + "\n"
+        )
+        return {
+            "ok": True,
+            "approved": True,
+            "moved_count": moved_count,
+            "title": f"フォルダ整理：{target.name}（{moved_count} 件）",
+            "kind": "file_organize",
+            "markdown": md,
+            "source_ref": str(target),
+            "summary": f"{target.name} のファイル {moved_count} 件を分類整理しておいたわ。",
+        }
     md = (
         f"# 目录整理报告：{target.name}\n\n"
         f"- 目标目录：`{target}`\n"

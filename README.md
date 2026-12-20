@@ -1,82 +1,98 @@
-# Kurisu 04 · “Amadeus” 牧濑红莉栖 AI 桌面伴侣 (`v1.0.0`)
+🌐 **English** | [简体中文](./README.zh-CN.md) | [日本語](./README.ja.md)
 
-**Kurisu 04** 是一款运行在 Windows 10/11 桌面上的《命运石之门（STEINS;GATE）》牧濑红莉栖（Amadeus）Live2D 智能桌面伴侣。  
-它采用 **Electron 35 + 纯 WebGL2 Cubism 5.1.0** 前端与 **Python FastAPI 本地协同网关** 双进程架构：主窗口全程**永不抢占系统焦点（`focusable: false`）**、透明像素级鼠标穿透，兼具四层本地向量长期记忆、中日双轨原声口型同步、纯内存零落盘主动看屏吐槽，以及无边框全屏游戏陪玩/休眠自适应。
+# Kurisu 04 · "Amadeus" Makise Kurisu AI Desktop Companion (`v2.0`)
 
----
-
-## 核心特性（`v1.0.0`）
-
-1. **4K Cubism 5 Live2D 桌面常驻 & 零抢焦点交互**
-   - 纯 WebGL2 直驱 `Kurisu04` 4K 模型（10 种表情 + 26 组动作 + 30/60fps 物理防抖修正 + 动态视线跟随）。
-   - `Win32MouseBridge` 系统硬件层按键桥接：主窗严格保持 `WS_EX_NOACTIVATE` 不打断任何前台软件或全屏游戏；支持透明区域点击穿透、左键拖拽移动、单击头/脸/身三部位互动、双击唤出输入框、滚轮指哪放大哪（最高 `4.5x`）、右键自由平移镜头与 `Ctrl+滚轮` 缩放窗体。
-2. **运行时 5 槽位多模型协同大脑（支持单主模型统管或跨接口混搭）**
-   - `persona_replyer`（红莉栖主对话与情绪动作编排）、`visual_mind`（框选截图与看屏时间线理解）、`fast_gate`（超长文本浓缩与漏标日语补译）、`tool_planner`（时间、番茄钟与持久化待办）、`memory_archivist`（后台静默记忆提炼）。
-   - 兼容任意 OpenAI `/v1` 协议与 Google Gemini 原生 `/v1beta` 接口，支持在线一键拉取模型列表。
-3. **四层本地长期记忆 + 可视化「记忆与印象」纠偏面板**
-   - 基于 SQLite WAL + FTS5 全文检索 + 本机 **Ollama `bge-m3`（1024 维稠密向量）** + 艾宾浩斯半衰期衰减的混合检索架构；支持「静默 180 秒 + 满 12 轮定量异步归档 + 休眠/退出冲刷」防饿死写入。
-   - 设置中心 **Tab 4「记忆与印象」** 支持分条查看、检索、原位编辑（自动重算 1024 维向量与 FTS5 索引）、新增、删除、冬眠唤醒与 JSON 备份导入导出。
-4. **日语原声配音 + 纯中文字幕双轨流式管线 & 实时口型同步**
-   - 默认由大模型流式生成 `[ja:日文原声台词]中文字幕`，WebAudio 分句 FIFO 队列驱动 `ParamMouthOpenY` 音画精确对齐；接口超时自动无感降级为纯气泡字幕。
-   - **高度自由的声线方案**：设置中心 **Tab 3「语音与听觉」** 内置 3 款精选牧濑红莉栖 Fish Audio 快捷音色芯片，玩家也可自由输入任意 Fish Audio `reference_id`，或一键切换外接本地/局域网 **GPT-SoVITS** 独显推理引擎。
-5. **零落盘主动看屏陪伴 & 全屏游戏陪玩 / 安静休眠状态机**
-   - 64 位 Win32 GDI 纯内存灰度差分截屏 + 最多 6 帧 `2×3` 时间线网格拼图：**100% 内存字节流流转，零硬盘截图文件写入**，自动跳过隐私黑名单窗口与反作弊纯黑/纯白受保护帧。
-   - 托盘支持开关主动看屏与 **高频活泼 / 标准自然 / 安静克制** 三档吐槽频率持久化。
-   - 检测到无边框全屏游戏或专注软件时，不抢焦点弹出询问条：`[F8] 一起玩` 自动退居角落开启穿透陪玩（同时将 `bge-m3` 切至 CPU 零显存模式）；`[F9] 先去休息` 播完日语告别后隐藏并暂停 WebGL（`0% GPU`），游戏退出后自动回到桌面打招呼欢迎回来。
+**Kurisu 04** is a Live2D AI desktop companion inspired by *Makise Kurisu (Amadeus)* from *STEINS;GATE*, built for Windows 10/11.  
+Powered by a dual-process **Electron 35 + Pure WebGL2 Cubism 5.1.0** frontend and a **Python FastAPI local orchestration gateway**, Kurisu lives directly on your desktop with a permanently non-focus-stealing transparent window (`focusable: false`), pixel-accurate click-through, authentic Japanese voice with trilingual subtitles, speaker-safe full-duplex voice barge-in, in-memory proactive screen companionship, background research & safe file tools, an experiment notebook drawer, and a lightweight MCP external tool dock.
 
 ---
 
-## 常用快捷键
+## Key Features (`v2.0`)
 
-| 快捷键 | 作用 |
+1. **4K Cubism 5 Live2D Companion & Zero-Focus-Stealing Interaction**
+   - Pure WebGL2 pipeline driving the 4K `Kurisu04` Cubism 5 model (10 expressions, 26 motions, 30/60 FPS physics normalization, and live gaze tracking).
+   - **`Win32MouseBridge`** hardware-level mouse tracking: keeps `WS_EX_NOACTIVATE` strictly intact so clicking or dragging Kurisu never interrupts games or active apps. Supports transparent click-through, left-drag repositioning, head/nose/body taps, double-click chat launch, up to `4.5x` zoom-to-cursor, right-drag camera pan, and `Ctrl + Scroll` window scaling.
+2. **5-Slot Multi-Model Cognitive Architecture**
+   - `persona_replyer` (main dialogue, emotion & motion choreography), `visual_mind` (region screenshots & screen timeline), `fast_gate` (long-doc distillation & Japanese voice translation fallback), `tool_planner` (web/file/MCP tools, Pomodoro & to-dos), and `memory_archivist` (background memory consolidation).
+   - Works with any OpenAI-compatible `/v1` or Google Gemini native `/v1beta` endpoint with one-click model discovery.
+3. **4-Layer Local Long-Term Memory + Visual Memory Editor**
+   - Hybrid retrieval combining SQLite WAL + FTS5 full-text search + local **Ollama `bge-m3` (1024-dim embeddings)** + Ebbinghaus half-life decay, with dual-trigger anti-starvation archiving (180s idle + every 12 turns + flush on hibernate/exit).
+   - **Settings Tab 4 ("Memory & Profile")** lets you search, inspect, edit in-place (auto-recomputing 1024-dim vectors & FTS5), wake hibernated memories, and import/export JSON backups.
+4. **Authentic Japanese Voice + Adaptive EN / ZH / JA Subtitles & Lip Sync**
+   - Kurisu keeps her authentic Japanese voice by default regardless of UI language (`[ja:Japanese voice]English/Chinese subtitle`, or zero-overhead single-track Japanese when UI is set to `ja`), driving `ParamMouthOpenY` via a FIFO WebAudio queue with automatic fallback to bubble-only mode.
+   - Supports **Fish Audio** (cloud streaming with 3 curated Kurisu voice presets or custom `reference_id`) and local/LAN **GPT-SoVITS** GPU synthesis.
+5. **Speaker-Safe Full-Duplex Voice Input (Chromium AEC3) & Instant Barge-In**
+   - Runs microphone capture inside the same Electron renderer playing Kurisu's WebAudio output, leveraging Chromium's built-in **AEC3** acoustic echo cancellation + backend semantic echo guard so speaker playback never self-triggers.
+   - Supports **Auto Full-Duplex** and **Hold-to-Talk (`Alt + V`)**, with `turn_epoch` instant barge-in that stops audio/lip-sync immediately and records only the sentences actually spoken into memory. Pluggable engines: **Soniox**, **Alibaba Bailian**, and **Local Offline** (`Whisper / SenseVoice` compatible).
+6. **Zero-Disk Proactive Screen Companion & Fullscreen Game Mode**
+   - 64-bit Win32 GDI in-memory grayscale diff capture + up to 6-frame `2×3` timeline grid: **100% in RAM, zero screenshot files ever written to disk**, automatically skipping privacy-blacklisted windows and protected black/white anti-cheat frames.
+   - Detects borderless fullscreen games/focus apps with a non-focus-stealing `[F8] Play Together / [F9] Rest` bar: Companion Mode moves Kurisu to the corner with click-through and switches `bge-m3` to CPU (0 VRAM); Hibernate Mode says goodbye and pauses WebGL (`0% GPU`), welcoming you back automatically when you exit the game.
+7. **Async Background Tools & `[F8/F9]` Safety Guardrails**
+   - Non-blocking `BackgroundTaskRunner` handles web research (DuckDuckGo / Tavily / Bocha), web & local document reading (`PDF / MD / TXT / JSON / Log`), clipboard assistance, system stats, and controlled folder organization while foreground chat stays responsive.
+   - Read-only tools run immediately; all file writes and folder moves require explicit `[F8] Approve / [F9] Reject` confirmation with multi-line path preview (no permanent `rm`/`del` operations).
+8. **Amadeus Lab Notebook Drawer (`Ctrl + Alt + N`)**
+   - Frosted-glass side drawer with 3 tabs: **Lab Notes** (safe pure-DOM Markdown reader, copy, edit, export `.md`), **Chat History** (voice/text/screen/task source chips + `⚡ Interrupted` badges), and **Tasks & Timer** (background tasks, live Pomodoro countdown, and interactive to-do list).
+9. **Lightweight Safe MCP External Tool Dock**
+   - Zero-heavy-dependency JSON-RPC 2.0 MCP client supporting `stdio` (windowless `CREATE_NO_WINDOW`, secret env isolation, clean process-tree teardown) and `http` (Streamable HTTP).
+   - **Settings Tab 5** includes one-click paste import for standard Claude Desktop / Cursor `mcpServers` JSON, live connection probe, and per-server `[F8/F9]` approval switches.
+10. **Zero-Restart Trilingual UI (`English / 简体中文 / 日本語`)**
+    - Auto-detects OS language on first launch (`zh* -> zh-CN`, `ja* -> ja`, others `-> en`), with instant hot-switching from both the System Tray (`🌐 Language / 语言 / 言語`) and Settings top bar, automatically syncing native-quality official Kurisu personas.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
 | :--- | :--- |
-| `Alt + Space`（或双击红莉栖） | 唤出 / 收起悬浮聊天输入框 |
-| `Ctrl + Alt + S` | 框选屏幕区域截图发给红莉栖吐槽或解答 |
-| `Ctrl + Alt + K` | **双向切换**：随时让红莉栖安静暂退（0 GPU）/ 立即唤醒回桌面 |
-| `F8` / `F9` | 仅在顶部弹出不抢焦点询问条时临时生效（同意陪玩 / 先去休息，选完即刻释放绝不占用游戏键位） |
+| `Alt + Space` (or double-click Kurisu) | Toggle floating chat input window |
+| `Alt + V` | Hold-to-Talk (PTT) voice input |
+| `Ctrl + Alt + S` | Interactive region / fullscreen screenshot capture |
+| `Ctrl + Alt + N` | Toggle Amadeus Lab Notebook & History drawer |
+| `Ctrl + Alt + K` | Two-way toggle: let Kurisu rest (`0% GPU`) / wake back to desktop |
+| `F8` / `F9` | Active only while the top approval/confirm bar is visible; immediately released after choice |
 
 ---
 
-## 快速启动（开发环境）
+## Quick Start (Development)
 
-### 1. 环境准备
-- **操作系统**：Windows 10 / Windows 11（64 位）
-- **Node.js**：20+
-- **Python**：3.11 ~ 3.14
-- **可选（开启长期记忆时推荐）**：本机安装 [Ollama](https://ollama.com/) 并拉取嵌入模型：
+### 1. Prerequisites
+- **OS**: Windows 10 / Windows 11 (64-bit)
+- **Node.js**: 20+
+- **Python**: 3.11 – 3.14
+- **Optional (Recommended for Long-Term Memory)**: Install [Ollama](https://ollama.com/) and pull the embedding model:
   ```powershell
   ollama pull bge-m3
   ```
 
-### 2. 初始化后端虚拟环境与配置
+### 2. Set Up Python Core Backend
 ```powershell
 cd "services/core"
 python -m venv .venv
 .\.venv\Scripts\pip install -e ".[dev]"
 cd ../..
 
-# 首次运行可复制示例配置（也可直接启动后在可视化「助手设置中心」填写保存）
+# Optional: copy example config (or configure visually inside Companion Settings after launch)
 if (-not (Test-Path "config/settings.toml")) {
   Copy-Item "config/settings.example.toml" "config/settings.toml"
 }
 ```
 
-### 3. 安装前端依赖并启动桌面端
+### 3. Build & Launch Desktop App
 ```powershell
 cd "apps/desktop"
 npm install
 npm run build
 npm start
 ```
-> Electron 主进程会自动无黑窗托管启动 Python 核心后端（默认监听 `http://127.0.0.1:18765`），右键右下角系统托盘图标即可打开四标签 **「Kurisu 04 · 助手设置中心」**。
+> Electron automatically spawns and manages the Python core backend (`http://127.0.0.1:18765`) without opening a console window. Right-click the System Tray icon to switch languages, open **Companion Settings**, or toggle the **Lab Notebook**.
 
-### 4. 运行自动化测试套件
+### 4. Run Automated Tests
 ```powershell
-# Python 核心后端测试（契约、记忆、多模型路由、语音双轨、内存看屏与工具）
+# Python Core Backend tests
 cd "services/core"
 .\.venv\Scripts\python.exe -m pytest
 
-# Electron 桌面前端测试（TypeScript 类型检查、Vitest 单测与 Cubism 5 WebGL2 冒烟）
+# Electron Desktop Frontend tests (typecheck, Vitest, Cubism 5 WebGL2 smoke)
 cd "../../apps/desktop"
 npm run typecheck
 npm test
@@ -85,28 +101,28 @@ npm run smoke
 
 ---
 
-## 目录结构
+## Repository Layout
 
 ```text
 Makise Kurisu/
-├── apps/desktop/          # Electron 35 + 纯 WebGL2 Cubism 5.1.0 前端与四标签设置中心
-├── services/core/         # Python FastAPI 本地 WS 网关、5 槽位路由、四层记忆、TTS 与内存看屏
-├── shared/                # 跨语言唯一权威契约 (ws-protocol.schema.json & protocol_constants.json)
-├── config/                # settings.example.toml 与开源默认人设预设 (用户私有 settings.toml 严格 gitignore)
-├── assets/model/Kurisu04/ # Live2D Cubism 5 模型资产与授权声明
-├── DESIGN.md              # 系统总设计案与安全红线
-├── BLUEPRINT.md           # 分阶段工程蓝图
-└── NEXT.md                # 唯一跨会话进度与工单台账
+├── apps/desktop/          # Electron 35 + WebGL2 Cubism 5.1.0 frontend, 5-tab settings & notebook drawer
+├── services/core/         # Python FastAPI gateway, 5-slot router, 4-layer memory, TTS/STT, tools & MCP
+├── shared/                # Cross-language protocol contracts (ws-protocol.schema.json & constants)
+├── config/                # settings.example.toml & 6 built-in trilingual personas (private configs gitignored)
+├── assets/model/Kurisu04/ # Live2D Cubism 5 model assets & attribution license
+├── README.md              # English (default)
+├── README.zh-CN.md        # Simplified Chinese documentation
+└── README.ja.md           # Japanese documentation
 ```
 
 ---
 
-## 模型版权与致谢（Attribution & Non-Commercial Notice）
+## Model Attribution & Non-Commercial Notice
 
-- **Live2D 模型资产（`assets/model/Kurisu04/`）**：
-  - 模型名称：**Kurisu 04**
-  - 原画（Illustrator）与建模绑定（Rigger）：**[`@linaqruf_`](https://x.com/linaqruf_)**
-  - 委托企划（Client）：**Astra**
-  - 原始发布仓库：[`huggingface.co/datasets/linaqruf/kurisu-04`](https://huggingface.co/datasets/linaqruf/kurisu-04)
-  - 详见 [`assets/model/Kurisu04/LICENSE.md`](./assets/model/Kurisu04/LICENSE.md)：本模型与项目基于《命运石之门（STEINS;GATE）》牧濑红莉栖角色进行粉丝向非商业学习与创作，角色版权归 MAGES. / Nitroplus 原权利人所有，**严禁用于任何商业售卖或付费分发用途**。
-- **Live2D Cubism SDK**：遵循 Live2D Proprietary Software License（非商业免费许可范围）。
+- **Live2D Model Asset (`assets/model/Kurisu04/`)**:
+  - Model Name: **Kurisu 04**
+  - Illustrator & Rigger: **[`@linaqruf_`](https://x.com/linaqruf_)**
+  - Commissioned by (Client): **Astra**
+  - Original Dataset: [`huggingface.co/datasets/linaqruf/kurisu-04`](https://huggingface.co/datasets/linaqruf/kurisu-04)
+  - Please refer to [`assets/model/Kurisu04/LICENSE.md`](./assets/model/Kurisu04/LICENSE.md): this model and fan project are dedicated to non-commercial learning and creative appreciation of *Makise Kurisu* (*STEINS;GATE*, copyright MAGES. / Nitroplus). **Strictly prohibited for any commercial sale or paid distribution.**
+- **Live2D Cubism SDK**: Subject to the Live2D Proprietary Software License (free non-commercial tier).

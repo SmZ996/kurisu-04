@@ -1,5 +1,6 @@
 import './styles.css';
 import type { CursorBroadcastPayload, DesktopStateSnapshot, KurisuDesktopBridge } from '../shared/ipc';
+import { t, type SupportedLocale } from '../shared/i18n';
 import {
   buildSystemToggleMessage,
   buildUserChatMessage,
@@ -70,7 +71,11 @@ async function bootstrap(): Promise<void> {
   const desktop = window.kurisuDesktop;
   const controller = new KurisuModelController(canvas);
   const bubble = new BubbleOverlay(overlayLayer);
-  const taskBadge = new TaskBadge(overlayLayer);
+  const taskBadge = new TaskBadge(overlayLayer, {
+    onArtifactClick: (artifactId) => {
+      desktop?.openNotebookWindow({ tab: 'artifacts', artifactId });
+    }
+  });
   const sttCapsule = new SttCapsule(overlayLayer);
 
   const tasksWs = new TasksWsClient({
@@ -82,6 +87,8 @@ async function bootstrap(): Promise<void> {
   let desktopState: DesktopStateSnapshot = desktop
     ? await desktop.getState()
     : {
+        locale: 'zh-CN',
+        localePreference: 'auto',
         fps: 60,
         lockedClickThrough: false,
         companionClickThrough: false,
@@ -152,23 +159,24 @@ async function bootstrap(): Promise<void> {
 
   const audioWs = new AudioWsClient({
     onStatus: (msg) => {
+      const loc: SupportedLocale = desktopState.locale || 'zh-CN';
       if (msg.state === 'listening') {
         if (pttActive) {
-          sttCapsule.showListening('松手发送 · 倾听中…');
+          sttCapsule.showListening(t(loc, 'stt.listeningPtt'));
         }
       } else if (msg.state === 'recognizing') {
-        sttCapsule.showListening('识别中…');
+        sttCapsule.showListening(t(loc, 'stt.recognizing'));
       } else if (msg.state === 'error') {
         pttActive = false;
         if (desktopState.sttMode === 'ptt' && micCapture.isActive()) {
           micCapture.stop();
         }
-        sttCapsule.showNotice(msg.detail || '语音识别连接异常');
+        sttCapsule.showNotice(msg.detail || t(loc, 'stt.connError'));
       } else if (msg.state === 'disabled') {
         if (pttActive) {
           pttActive = false;
           micCapture.stop();
-          sttCapsule.showNotice(msg.detail || '请先在设置或托盘中开启语音听写');
+          sttCapsule.showNotice(msg.detail || t(loc, 'stt.disabledNotice'));
         } else {
           sttCapsule.hide();
         }
@@ -220,7 +228,7 @@ async function bootstrap(): Promise<void> {
     },
     onError: (err) => {
       pttActive = false;
-      sttCapsule.showNotice(`麦克风未就绪：${err.message}`);
+      sttCapsule.showNotice(t(desktopState.locale || 'zh-CN', 'stt.micError', { msg: err.message }));
     }
   });
 
@@ -732,8 +740,22 @@ async function bootstrap(): Promise<void> {
   }
 
   // Subscribe to Electron main process events
+  confirmBar.setLocale(desktopState.locale || 'zh-CN');
+  taskBadge.setLocale(desktopState.locale || 'zh-CN');
   if (desktop) {
-    desktop.onStateChange((next) => applyDesktopState(next));
+    desktop.onStateChange((next) => {
+      if (next.locale) {
+        confirmBar.setLocale(next.locale);
+        taskBadge.setLocale(next.locale);
+      }
+      applyDesktopState(next);
+    });
+    desktop.onLocaleChanged((view) => {
+      desktopState.locale = view.locale;
+      desktopState.localePreference = view.preference;
+      confirmBar.setLocale(view.locale);
+      taskBadge.setLocale(view.locale);
+    });
     desktop.onConfirmShortcutTriggered((choice) => confirmBar.resolveFromShortcut(choice));
     desktop.onSttPttCommand((cmd) => handleSttPttCommand(cmd));
     desktop.onResetView(() => {
@@ -794,7 +816,7 @@ async function bootstrap(): Promise<void> {
         lastBubblePushAt = Date.now();
         bubble.pushChunk(
           `offline-chat-${Date.now()}`,
-          '后端核心尚未连接，请稍候或从托盘重新连接。',
+          t(desktopState.locale || 'zh-CN', 'mock.backendOffline'),
           true
         );
       }

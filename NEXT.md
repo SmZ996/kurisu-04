@@ -9,7 +9,7 @@
 
 ## 1. 当前全局状态
 
-- **当前所处阶段**：**⚡ `v2.0 Phase 6`（`WP-6.1` & `WP-6.2`：异步后台任务器 + 联网/文档速读 + 剪贴板/系统状态/受控目录整理 + `[F8/F9]` 写操作审批 + Tab 5 一键打开笔记目录）经驾驶员桌面真机试玩正式验收过门（`driver-accepted` & `done`）！接下来即将进入 `v2.0` 终章 `Phase 7`（`WP-7.1` 氦基米 + `WP-7.2` 氖基米：「Amadeus 实验笔记与对话历史」轻量毛玻璃侧边抽屉）！**
+- **当前所处阶段**：**🎉 `Kurisu 04 v2.0.0` 全阶段圆满收官封板（`Phase 0 ~ Phase 8` 共 24 张工单全部 `done` & `driver-accepted`）！全栈中/英/日三语零重启热切、恒定日语原声口型同步、外放抗干扰全双工语音、零落盘看屏游戏陪玩、异步速读与 `[F8/F9]` 安全护栏、`Ctrl+Alt+N` 实验笔记抽屉及轻量安全 MCP 扩展坞全部就绪！**
 - **协作分工体系**：
   - **碳基米（`Gemini 4 Carbon`）**：项目主管、全局统筹、契约/代码审核与阶段验收把关人；
   - **氖基米（`Gemini 4 Neon`）**：桌面前端与 Live2D 渲染主力（`apps/desktop/**`）；
@@ -48,14 +48,42 @@
 | `WP-5.3` | Phase 5 (`v2.0`) | Phase 5 外放抗干扰与开口即打断全栈联调 & 桌面真机验收门 | **碳基米 (Carbon)** | **碳基米 + 驾驶员** | 阶段门控 | `done` | 双 WS 联调 `PHASE5_E2E_OK` + 真网三句连发 Fish Audio 100% `mode=voice` + Soniox `stt-rt-v6` 实连；**驾驶员桌面真机试玩确认抵达完美世界线（`driver-accepted`）** |
 | `WP-6.1` | Phase 6 (`v2.0`) | 后台异步任务器 `BackgroundTaskRunner` + 联网查资料/网页文档速读(①) + 剪贴板/受控文件整理与系统小助手(②) + `[F8/F9]` 写操作审批 | **氦基米 (Helium)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氖基米 `WP-6.2` 并行** | `done` | 氦基米交付 `app/notebook/`、`app/tools/{approval,practical,task_runner}`、`/ws/tasks` 与 `/api/settings/tools`；碳基米增补后台工具单轮短路、`_report_lock` + `_speech_guard_until` 不丢汇报、日语真假名硬门禁（防 `・` 中文串音）、自然口语笔记意图扩容、HTTP 302 逐跳 SSRF 拦截与敏感密钥文件禁读；`pytest` **`110 passed`**；**驾驶员桌面真机验收通过（`driver-accepted`）** |
 | `WP-6.2` | Phase 6 (`v2.0`) | `ConfirmBar` 多行操作预览扩展 + 后台任务运行态微标 + 联网与笔记安全目录设置 | **氖基米 (Neon)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氦基米 `WP-6.1` 并行** | `done` | 氖基米交付 `ConfirmBar` 琥珀金多行 `tool_confirm_*` 模式、`TasksWsClient` + `TaskBadge`、设置中心 **Tab 5「实用工具与安全」** 与托盘直达；碳基米增补 Tab 5「打开文件夹」原生资源管理器直达、`VoiceQueueController` 后台汇报队尾顺接不腰斩、离线 `tool_confirm_*` 免误休眠与白名单文案对齐；`vitest (42/42) / build / smoke` 全绿；**驾驶员桌面真机验收通过（`driver-accepted`）** |
-| `WP-7.1` | Phase 7 (`v2.0`) | 实验笔记（Artifacts）、对话历史回溯与后台任务/番茄钟/待办聚合 REST API (`/api/notebook/*`) | **氦基米 (Helium)** | 碳基米 (Carbon) | **与氖基米 `WP-7.2` 并行** | `ready` | `Phase 6` 已过门，待派单启动 `v2.0` 终章后端接口 |
-| `WP-7.2` | Phase 7 (`v2.0`) | 「Amadeus 实验笔记与对话历史」独立毛玻璃侧边抽屉子窗 (`Ctrl+Alt+N`) & `v2.0` 终验封板 | **氖基米 (Neon)** | **碳基米 + 驾驶员** | **与氦基米 `WP-7.1` 并行** | `ready` | `Phase 6` 已过门，待派单启动 `v2.0` 终章前端抽屉 |
+| `WP-7.1` | Phase 7 (`v2.0`) | 实验笔记/对话历史/待办聚合 REST API (`/api/notebook/*`) + 轻量安全 MCP 客户端扩展坞 (`stdio`/`http` + `[F8/F9]` 分级护栏 + `/api/settings/mcp*`) | **氦基米 (Helium)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氖基米 `WP-7.2` 并行** | `done` | 氦基米交付 `app/mcp/`、`NotebookStore` 历史与 `mcp_result`、`/api/notebook/*` 与 `/api/settings/mcp*`；碳基米增补打断语音 `source="voice"` 溯源、看屏吐槽/后台汇报自动记入历史表，以及 Windows `MCPStdioClient.close()` `taskkill /F /T` 整树静默清理与 `Proactor` 管道零告警关闭；`pytest` **`116 passed`**；驾驶员确认完工 |
+| `WP-7.2` | Phase 7 (`v2.0`) | 「Amadeus 实验笔记与对话历史」独立毛玻璃侧边抽屉 (`Ctrl+Alt+N`) + Tab 5 MCP 扩展坞可视化管理与 `mcpServers` JSON 一键导入 | **氖基米 (Neon)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氦基米 `WP-7.1` 并行** | `done` | 氖基米交付独立 `notebookWindow`（零 `innerHTML` 纯 DOM 安全 Markdown 渲染、头顶徽标点击直跳详情）与 Tab 5 `mcpPanel.ts`（支持 Claude/Cursor `mcpServers` JSON 一键粘贴导入）；碳基米缝合 5 处前后端 REST JSON 契约差异并升级双行问答回合历史卡片；`vitest (49/49) / smoke / Node+Python+MCP E2E` 全绿；驾驶员确认完工 |
+| `WP-8.1` | Phase 8 (`v2.0`) | 后端三语大脑 (`zh-CN / en / ja`) + 6 套母语级人设库 + 恒定日语原声三语字幕管线 + 三语工具唤醒与外放日语防回声 | **氦基米 (Helium)** + 碳基米终核 | **碳基米 + 驾驶员** | **与氖基米 `WP-8.2` 严格物理隔离并行** | `done` | Win32 `GetUserDefaultLocaleName` 自动识别、`/api/settings/locale`、6 套中/英/日母语级官方人设联动（保护自建预设）、`en` 双轨 `[ja:...]` + 漏标自动补译日语、`ja` 零双轨损耗单轨 + 惯性标签防空泡回填、三语工具意图与 `EchoGuard` 日语原声双登记全部就位；`pytest` **`120 passed`**；**驾驶员验收通过（`driver-accepted`）** |
+| `WP-8.2` | Phase 8 (`v2.0`) | 前端五窗口 + 托盘零重启三语热切换 (`zh-CN / en / ja`) + 系统语言自动识别 + 国际开源三语 `README` (`EN / ZH / JA`) | **氖基米 (Neon)** + 碳基米终核 | **碳基米 + 驾驶员** | **与氦基米 `WP-8.1` 严格物理隔离并行** | `done` | 编译期强类型三语字典 `i18n.ts`、系统托盘 + 设置顶栏双入口零重启热切、5 窗口全量本地化，以及默认英文 `README.md` + `README.zh-CN.md` + `README.ja.md` 顶部互跳与 `@linaqruf_` 署名核验通过；`vitest (54/54) / smoke / Node+Python E2E` 全绿；**驾驶员验收通过（`driver-accepted`）** |
 
 ---
 
 ## 3. 最近一次会话交接摘要
 
-- **`v2.0 Phase 6`（`WP-6.1` & `WP-6.2`）独立交叉审查、6 处真机/安全外科手术收口与双 WS 联调通过（2026-12-20 · 碳基米 `Gemini 4 Carbon` · `approved_by_carbon` 待驾驶员真机终验）**：
+- **`Kurisu 04 v2.0.0` 国际正式版终验封板与 GitHub 推送（2026-12-21 · 驾驶员终验 `driver-accepted` + 碳基米 `Gemini 4 Carbon` 封板）**：
+  - 驾驶员确认 `Phase 7`（`Ctrl+Alt+N` Amadeus 实验笔记毛玻璃抽屉 + 轻量安全 MCP 客户端扩展坞）与 `Phase 8`（全栈中/英/日三语零重启热切 + 恒定日语原声三语字幕管线 + 国际开源三语 `README`）全部验收通过，授权封装推送 `v2.0.0` 并刷新跨窗口接班文档 [`CARBON_HANDOFF.md`](./CARBON_HANDOFF.md)。
+  - `v2.0.0` 稳态自动化回归基线：后端 `pytest` **`120 passed, 1 warning in 4.62s`**；前端 `npm run typecheck` 0 错、`npm run build` 5 入口构建完成、Vitest **`13 files / 54 tests passed`**、`npm run smoke`（Cubism 5.1.0 WebGL2）通过、跨栈真进程联调全绿。
+- **`v2.0` 国际化终章 `Phase 8`（`WP-8.1` & `WP-8.2`）独立交叉终核与跨栈真进程联调 100% 通过（2026-12-21 · 碳基米 `Gemini 4 Carbon` · `done`）**：
+  - **零越界与契约零偏差**：前后端预先锁死的 `/api/settings/locale` 契约与 6 套预设 ID 一次严丝合缝连通；零触碰 `shared/ws-protocol.schema.json`、`win32MouseBridge.ts`（`mainWindow` 严保 `focusable: false`）及用户私有 `config/settings.toml` / `config/persona.custom.json`；碳基米在终审中顺手去除了 `services/core/app/server.py` 中后台任务完成记录的一处双写重影。
+  - **全量自动化与跨栈真进程联调证据**：
+    - 后端 `pytest`：**`120 passed, 1 warning in 4.62s`**（含 `test_phase8_i18n.py` 覆盖系统语言识别、6 套预设联动与自建预设保护、`en` 双轨 `[ja:...]` 及漏标自动补译日语、`ja` 单轨零损耗及惯性标签回填防空泡、英/日工具意图唤醒、外放日语 `voice_line` 防回声）；
+    - 前端 `npm run typecheck` 0 错（三语词典编译期 100% 键对齐）、`npm run build`（更新 `dist/`）、Vitest **`13 files / 54 tests passed`**（含 `phase8I18n.test.ts`）、`npm run smoke`（Cubism 5.1.0 WebGL2）通过；
+    - 跨栈真进程联调（Node `dist/shared/i18n.js` + 独立端口 Uvicorn）：`PHASE8_FULLSTACK_E2E_OK={"phase8FullStackE2E":true,"enPreset":"kurisu_amadeus_en","jaPreset":"kurisu_amadeus_ja","customPreserved":"my_custom_lab","voiceLanguageIntact":"ja","uiSampleEn":"Quit Kurisu 04","uiSampleJa":"Kurisu 04 を終了"}`；根目录 [`README.md`](./README.md)（English 主门面）、[`README.zh-CN.md`](./README.zh-CN.md)、[`README.ja.md`](./README.ja.md) 互跳与 `@linaqruf_ × Astra` 署名核验全部通过。
+- **`v2.0` 国际化收官章 `Phase 8`（`WP-8.1` & `WP-8.2`：全栈三语 `zh-CN / en / ja` + 恒定牧濑红莉栖日语原声 + 国际开源三语门面）正式立项派单（2026-12-21 · 驾驶员拍板 + 碳基米 `Gemini 4 Carbon` 契约锁死）**：
+  - 驾驶员确认 `Phase 7` 完工（`WP-7.1`、`WP-7.2` 置为 `done`），拍板将项目升级为面向全球中文、英语与日语玩家开箱即用的国际化版本（单仓库三语一体热切 + 恒定日语原声配音 + 默认英文 `README.md` 置顶互跳 `README.zh-CN.md` / `README.ja.md`）。
+  - 已在 [`DESIGN.md`](./DESIGN.md) §6.4 与 [`BLUEPRINT.md`](./BLUEPRINT.md) §3 Phase 8 锁死跨端唯一接口契约（`[app].locale = "auto" | "zh-CN" | "en" | "ja"`、`GET / POST /api/settings/locale` 固定返回 `{ ok, preference, locale, active_preset_id }`、前后端物理目录 100% 零重叠并行）。
+- **`v2.0 Phase 7`（`WP-7.1` & `WP-7.2`）独立交叉审查、7 处跨端契约/运行时外科手术缝合与全栈联调通过（2026-12-21 · 碳基米 `Gemini 4 Carbon` · `done`）**：
+  - **白名单与五大红线审计 100% 通过**：氦基米与氖基米零越界、零新增第三方重编译依赖、零触碰 `shared/ws-protocol.schema.json`、`win32MouseBridge.ts`（`mainWindow` 严保 `focusable: false`）及用户私有 `config/settings.toml`；`markdownRenderer.ts` 与 `mcpPanel.ts` 全程纯 DOM `createElement/textContent` 构建（零 `innerHTML`、放行安全 `https://` / `mailto:` 并硬拦截 `javascript:` / `data:` / `file:`），`/api/settings/mcp*` 仅回显 `env_keys` / `header_keys` 键名（零密钥值泄露）。
+  - **经驾驶员授权执行的 7 项跨端缝合与 Windows 运行时加固**：
+    1. **【P0 前后端产物列表与详情字段适配】**（`apps/desktop/src/shared/ipc.ts`、`src/main/index.ts`）：通过纯函数适配器 `adaptBackendArtifactsList` / `adaptBackendArtifactDetail` 双向对齐后端 `{items, preview}`、`markdown_content` 与前端 `{artifacts, summary}`、`content_md`，使既有 `kurisu_notebook.db` 内的历史速读与笔记开箱即显；
+    2. **【P0 导出 `.md` 动作名与返回路径对齐】**（`apps/desktop/src/shared/ipc.ts`、`src/main/index.ts`）：`toBackendArtifactMutateBody` 将前端 `action: "export"` 映射为后端 `"export_md"`，`adaptBackendArtifactMutateResult` 将后端返回 `path` 归一化为 `exported_path` + `output_dir`，确保抽屉「导出 .md」与「打开目录」一键贯通；
+    3. **【P0 对话回溯回合结构与四类来源标签对齐】**（`apps/desktop/src/shared/ipc.ts`、`src/renderer/notebook/notebookHelpers.ts`、`notebookMain.ts`、`notebook.css`）：适配后端单轮 `{turn_id, source, user_text, assistant_text, interrupted}` 结构，升级为双行问答回合卡片（`你：…` + `红莉栖：…`），完整展示 `⌨️ 文本`、`🎙️ 语音`、`👁️ 看屏陪伴`（`proactive`）、`📑 后台回报`（`task`）及 `⚡ 中途打断` 徽章；
+    4. **【P0 日程与任务面板后台任务字段对齐】**（`apps/desktop/src/shared/ipc.ts`、`src/main/index.ts`）：`adaptBackendTasksView` 对齐后端 `background_tasks` 与前端 `tasks`；
+    5. **【P0 Tab 5 MCP 握手探活载荷解包】**（`apps/desktop/src/shared/ipc.ts`、`src/main/index.ts`）：`unwrapMcpProbePayload` 在主进程自动解包 `{ server: ... }` 为平铺对象送往 `/api/settings/mcp/probe`，与后端 `merge_mcp_server_for_probe` 按 `id` 合并已保存密钥无缝衔接；
+    6. **【P1 语音打断来源溯源 + 看屏吐槽/后台汇报入历史表】**（`services/core/app/stt/turn_taking.py`、`app/server.py`）：在 `TurnTakingController` 记录 `input_source` 与 `last_interrupted_source`（根治语音提问被打断时因 `channel="fast_chat"` 误标为 `text` 的问题），并将 `active_router.on_proactive_recorded` 接入 `active_notebook.record_history`，使看屏吐槽与后台速读/MCP 汇报全部可在抽屉回溯；
+    7. **【P1 Windows `npx` MCP 子进程整树静默清理 & Python 3.14 `Proactor` 零告警】**（`services/core/app/mcp/client.py`）：`MCPStdioClient.close()` 在 Windows 下调用带 `CREATE_NO_WINDOW` 的 `taskkill /F /T /PID` 清理 `npx.cmd -> cmd.exe -> node.exe` 整棵进程树，并显式关闭 `proc._transport`，彻底消除 `_ProactorBasePipeTransport.__del__` `ValueError: I/O operation on closed pipe` 告警。
+  - **全套自动化与跨栈真进程联调证据**：
+    - 后端 `pytest`：**`116 passed, 1 warning in 4.58s`**（新增 `Phase 7` 契约、MCP stdio/HTTP、安全隔离与打断/主动历史回归单测）；
+    - 前端 `npm run typecheck` 0 错、`npm run build` **5 页入口（`index / input / snip / settings / notebook`）262ms 构建更新 `dist/`**、Vitest **`12 files / 49 tests passed`**、`npm run smoke`（Cubism 5.1.0 WebGL2）通过；
+    - 独立随机端口真实 Uvicorn + Node 编译产物 `dist/shared/ipc.js` + 真实 Python `stdio` MCP 子进程联调：`PHASE7_FULLSTACK_E2E_OK={"phase7FullStackE2E":true,"artifactExported":"FG204 速读纪要.md","historySources":["proactive","voice"],"todoCount":1,"pomodoroActive":true,"mcpProbeTools":["echo_lab"],"zeroSecretLeak":true}`。
+- **`v2.0 Phase 6`（`WP-6.1` & `WP-6.2`）独立交叉审查、6 处真机/安全外科手术收口与双 WS 联调通过（2026-12-20 · 碳基米 `Gemini 4 Carbon` · `driver-accepted` 已推送 `f9130b2`）**：
   - **白名单与红线审计通过**：氦基米与氖基米零越界、零新增第三方重编译依赖、零触碰 `shared/ws-protocol.schema.json`、`win32MouseBridge.ts`（`mainWindow` 严保 `focusable: false`）及用户私有 `config/settings.toml`；本地文件操作零任意 shell 执行、零永久删除（仅移动归档并带 `_1` 防重名覆盖）。
   - **经驾驶员授权执行的 6 项真机/安全收口补丁**：
     1. **【P0 后台汇报不吞句 + 陪玩态保护】**（`services/core/app/server.py`）：修复 `_on_bg_task_finished` 在红莉栖仍在合成/播放前台接单台词（`thinking / speaking` 或 `turn_taking.assistant_playing`）时直接丢弃快任务完成汇报的竞态（现礼貌轮询等待至多 15s 等接单话说完再主动汇报，并同步记入短期上下文 `record_proactive_turn` 供追问），同时修复 `companion_game` 全屏陪玩时查资料汇报后状态被重置为 `idle` 的缺陷；
@@ -336,5 +364,5 @@
     - 尚未执行 `git commit`（等驾驶员与碳基米验收过门后再定）；尚未进行 Live2D 真机 WebGL 渲染验证（属 `WP-1.1`）。
 - **历史摘要（2026-12-19 规划定稿）**：
   - 实查本机 MaiBot 源码并在 `e:\Makise Kurisu` 建立 `DESIGN.md`、`BLUEPRINT.md`、`NEXT.md`，确立碳基米主管验收 / 氖基米前端 / 氦基米后端协作分工。
-- **下一道门（驾驶员桌面真机试玩验收 `Phase 6` → 签收后启动终章 `Phase 7`：`WP-7.1` 氦基米 + `WP-7.2` 氖基米「Amadeus 实验笔记与对话历史」毛玻璃抽屉）**：
-  - 等待驾驶员重启客户端体验 `Phase 6`（后台联网查资料/文档速读不卡聊天、系统状态/剪贴板读取、`[F8/F9]` 琥珀金写操作审批条与 Tab 5「实用工具与安全」面板），确认通过后将 `WP-6.1`、`WP-6.2` 置为 `done`（`driver-accepted`）并派发 `Phase 7`。
+- **下一道门（`Kurisu 04 v2.0.0` 已完结封板 · 新窗口按需开启后续演进）**：
+  - `Phase 0 ~ Phase 8` 全部收官。后续若开启一键免环境便携发行包封装（Electron 打包 + 嵌入式 Python）、新模型服装扩展或更多实用功能，请新窗口先按顺序阅读 `NEXT.md` 与 `CARBON_HANDOFF.md`。

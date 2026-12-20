@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import copy
+import locale as _stdlib_locale
 import os
 import threading
 import time
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from app.protocol import (
     FPS_OPTIONS,
@@ -16,9 +17,69 @@ from app.protocol import (
     TTS_MODES,
 )
 
+LocalePreference = Literal["auto", "zh-CN", "en", "ja"]
+ResolvedLocale = Literal["zh-CN", "en", "ja"]
+
+LOCALE_PREFERENCES: tuple[str, ...] = ("auto", "zh-CN", "en", "ja")
+RESOLVED_LOCALES: tuple[str, ...] = ("zh-CN", "en", "ja")
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_EXAMPLE_CONFIG = REPO_ROOT / "config" / "settings.example.toml"
 DEFAULT_USER_CONFIG = REPO_ROOT / "config" / "settings.toml"
+
+
+def normalize_locale_preference(raw: str | None) -> str:
+    """Normalize common locale tags to `auto | zh-CN | en | ja`, raising ValueError on invalid."""
+    val = (raw or "auto").strip()
+    low = val.lower().replace("_", "-")
+    if low == "auto":
+        return "auto"
+    if low in ("zh-cn", "zh", "zh-hans", "zh-sg"):
+        return "zh-CN"
+    if low == "ja" or low.startswith("ja-"):
+        return "ja"
+    if low == "en" or low.startswith("en-"):
+        return "en"
+    raise ValueError(f"Unsupported locale preference: {raw!r}; expected one of {LOCALE_PREFERENCES}")
+
+
+def resolve_os_locale_tag(raw_tag: str | None) -> ResolvedLocale:
+    """Map an OS locale string to `zh-CN` (`zh*`), `ja` (`ja*`), or `en` (everything else)."""
+    low = (raw_tag or "").strip().lower().replace("_", "-")
+    if low.startswith("zh"):
+        return "zh-CN"
+    if low.startswith("ja"):
+        return "ja"
+    return "en"
+
+
+def detect_os_locale() -> ResolvedLocale:
+    """Detect current OS UI locale cleanly on Windows / POSIX without mutating locale state."""
+    import sys
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetUserDefaultLocaleName.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
+            kernel32.GetUserDefaultLocaleName.restype = ctypes.c_int
+            buf = ctypes.create_unicode_buffer(85)
+            if kernel32.GetUserDefaultLocaleName(buf, len(buf)) > 0 and buf.value:
+                return resolve_os_locale_tag(buf.value)
+        except Exception:
+            pass
+    for env_key in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val:
+            return resolve_os_locale_tag(env_val.split(".")[0])
+    try:
+        loc_tag = _stdlib_locale.getlocale()[0]
+        if loc_tag:
+            return resolve_os_locale_tag(loc_tag)
+    except Exception:
+        pass
+    return "en"
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -106,6 +167,24 @@ class RuntimeConfigStore:
         with self._lock:
             return str(self._data.get("server", {}).get("log_level", "INFO"))
 
+    def get_locale_preference(self) -> LocalePreference:
+        """Return configured `[app].locale` preference (`auto | zh-CN | en | ja`)."""
+        with self._lock:
+            raw_pref = str((self._data.get("app") or {}).get("locale", "auto") or "auto").strip()
+        try:
+            return normalize_locale_preference(raw_pref)  # type: ignore[return-value]
+        except ValueError:
+            return "auto"
+
+    def resolve_active_locale(self, *, os_locale: str | None = None) -> ResolvedLocale:
+        """Resolve effective locale (`zh-CN | en | ja`) from `[app].locale` + OS fallback."""
+        pref = self.get_locale_preference()
+        if pref in RESOLVED_LOCALES:
+            return pref  # type: ignore[return-value]
+        if os_locale is not None:
+            return resolve_os_locale_tag(os_locale)
+        return detect_os_locale()
+
     def snapshot(self) -> dict[str, Any]:
         """Return safe, secret-free runtime config snapshot for inspection/UI."""
         with self._lock:
@@ -113,11 +192,23 @@ class RuntimeConfigStore:
             tts = self._data.get("tts", {})
             perception = self._data.get("perception", {})
             server = self._data.get("server", {})
+            app_sec = self._data.get("app", {}) or {}
+            pref_raw = str(app_sec.get("locale", "auto") or "auto").strip()
+        try:
+            pref = normalize_locale_preference(pref_raw)
+        except ValueError:
+            pref = "auto"
+        resolved = pref if pref in RESOLVED_LOCALES else detect_os_locale()
+        with self._lock:
             return {
                 "config_source": self._config_source,
                 "user_config_exists": self.user_path.is_file(),
                 "loaded_at": self._loaded_at,
                 "updated_at": self._updated_at,
+                "app": {
+                    "locale_preference": pref,
+                    "locale": resolved,
+                },
                 "server": {
                     "host": str(server.get("host", "127.0.0.1")),
                     "port": int(server.get("port", 18765)),
@@ -252,6 +343,12 @@ class RuntimeConfigStore:
         """Return a deep copy of `[tools]` section (or empty dict)."""
         with self._lock:
             cfg = self._data.get("tools", {})
+            return copy.deepcopy(cfg) if isinstance(cfg, dict) else {}
+
+    def get_mcp_config(self) -> dict[str, Any]:
+        """Return a deep copy of `[mcp]` section (or empty dict)."""
+        with self._lock:
+            cfg = self._data.get("mcp", {})
             return copy.deepcopy(cfg) if isinstance(cfg, dict) else {}
 
     def resolve_tools_api_key(self, provider_name: str) -> str:

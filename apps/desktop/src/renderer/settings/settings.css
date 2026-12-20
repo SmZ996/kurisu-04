@@ -1035,3 +1035,224 @@ body,
   white-space: nowrap;
   flex: 1;
 }
+
+/* ==================== Tab 5: MCP External Tool Dock ==================== */
+.mcp-import-details {
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: rgba(10, 12, 18, 0.5);
+  border: 1px solid rgba(240, 182, 89, 0.28);
+}
+
+.mcp-import-summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fde3a7;
+  user-select: none;
+}
+
+.mcp-import-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mcp-import-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.mcp-toolbar {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.mcp-servers-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mcp-server-card {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: rgba(12, 15, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.mcp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mcp-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #7c8598;
+}
+
+.mcp-status-dot.connected {
+  background: var(--amadeus-ok);
+  box-shadow: 0 0 8px rgba(92, 214, 157, 0.7);
+}
+
+.mcp-status-dot.error {
+  background: #ff7a70;
+}
+
+.mcp-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--amadeus-text);
+}
+
+.mcp-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mcp-grid-3 {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+}
+
+.mcp-kv-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-kv-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcp-kv-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--amadeus-text);
+}
+
+.mcp-kv-tag.pending {
+  border-color: rgba(240, 182, 89, 0.55);
+  background: rgba(240, 182, 89, 0.16);
+  color: #fde3a7;
+}
+
+.mcp-kv-rm {
+  border: none;
+  background: transparent;
+  color: #ffb8b0;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.mcp-kv-add-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+}
+
+.mcp-sec-row {
+  padding-top: 2px;
+}
+
+.mcp-probe-result {
+  font-size: 11.5px;
+  color: var(--amadeus-muted);
+}
+
+.mcp-probe-result.ok {
+  color: var(--amadeus-ok);
+}
+
+.mcp-probe-result.err {
+  color: #ff9c93;
+}
+
+.mcp-tools-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcp-tool-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: rgba(92, 214, 157, 0.15);
+  border: 1px solid rgba(92, 214, 157, 0.38);
+  color: #c8fce3;
+}
+
+/* ==================== Header Locale Switcher & Cross-Locale Tips ==================== */
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  -webkit-app-region: no-drag;
+}
+
+.header-locale-select {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(240, 182, 89, 0.45);
+  background: rgba(14, 17, 25, 0.85);
+  color: #fde3a7;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.header-locale-select:hover,
+.header-locale-select:focus {
+  border-color: rgba(240, 182, 89, 0.8);
+  background: rgba(24, 28, 40, 0.95);
+}
+
+.locale-tip-banner {
+  margin-bottom: 8px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(92, 214, 157, 0.1);
+  border: 1px solid rgba(92, 214, 157, 0.32);
+  color: #c9f7e0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.locale-tip-banner.warn {
+  background: rgba(240, 182, 89, 0.12);
+  border-color: rgba(240, 182, 89, 0.42);
+  color: #ffe3a8;
+}

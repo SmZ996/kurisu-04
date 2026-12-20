@@ -32,6 +32,7 @@ class ActiveTurnState:
     utterance_id: str | None = None
     user_text: str = ""
     channel: str = "fast_chat"
+    input_source: str = "text"  # "text" | "voice"
     task: asyncio.Task[None] | None = None
     emitted_chunks: list[tuple[str, str]] = field(default_factory=list)  # (chunk_id, text_chunk)
     spoken_committed: bool = False
@@ -54,6 +55,7 @@ class TurnTakingController:
         self.active_playback_utterance_id: str | None = None
         self.spoken_utterance_ids: set[str] = set()
         self._pending_supplement_text: str = ""
+        self.last_interrupted_source: str = "text"
 
     def set_callbacks(
         self,
@@ -87,6 +89,7 @@ class TurnTakingController:
         *,
         utterance_id: str | None = None,
         channel: str = "fast_chat",
+        input_source: str = "text",
         clear_pending_supplement: bool = True,
     ) -> int:
         """Start a fresh generation turn and return its `turn_epoch`."""
@@ -98,6 +101,7 @@ class TurnTakingController:
             utterance_id=utterance_id,
             user_text=user_text.strip(),
             channel=channel,
+            input_source="voice" if input_source == "voice" else "text",
         )
         return self.turn_epoch
 
@@ -181,6 +185,7 @@ class TurnTakingController:
         self.turn_epoch += 1
         committed = ""
         if prev is not None:
+            self.last_interrupted_source = prev.input_source
             if prev.task is not None and not prev.task.done():
                 prev.task.cancel()
             if commit_spoken and not prev.spoken_committed:
@@ -272,7 +277,7 @@ class TurnTakingController:
         if self._pending_supplement_text:
             combined = f"{self._pending_supplement_text}\n{clean}".strip()
             self._pending_supplement_text = ""
-            new_epoch = self.begin_turn(combined)
+            new_epoch = self.begin_turn(combined, input_source="voice")
             await launch_chat(combined, new_epoch)
             return {
                 "action": "supplemented",
@@ -288,7 +293,7 @@ class TurnTakingController:
                 # Pre-speech supplement: merge onto previous un-answered prompt & regenerate!
                 combined = f"{prev.user_text}\n{clean}".strip() if prev.user_text else clean
                 await self.interrupt_active(reason=reason, commit_spoken=False)
-                new_epoch = self.begin_turn(combined)
+                new_epoch = self.begin_turn(combined, input_source="voice")
                 await launch_chat(combined, new_epoch)
                 return {
                     "action": "supplemented",
@@ -298,7 +303,7 @@ class TurnTakingController:
 
             # Post-speech hard interrupt: truncate memory to spoken-only, abort, reply to new text.
             res = await self.interrupt_active(reason=reason, commit_spoken=True)
-            new_epoch = self.begin_turn(clean)
+            new_epoch = self.begin_turn(clean, input_source="voice")
             await launch_chat(clean, new_epoch)
             return {
                 "action": "interrupted",
@@ -310,6 +315,6 @@ class TurnTakingController:
         if self.assistant_playing:
             await self.interrupt_active(reason=reason, commit_spoken=False)
 
-        new_epoch = self.begin_turn(clean)
+        new_epoch = self.begin_turn(clean, input_source="voice")
         await launch_chat(clean, new_epoch)
         return {"action": "started", "epoch": new_epoch, "text": clean}

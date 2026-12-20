@@ -117,13 +117,17 @@ class TodoStore:
             return item.to_dict()
 
     def complete_todo(self, target: str) -> dict[str, Any] | None:
+        return self.toggle_todo(target, done=True)
+
+    def toggle_todo(self, target: str, *, done: bool | None = None) -> dict[str, Any] | None:
         with self._lock:
             items = self._ensure_loaded()
             idx = self._find_index(items, target)
             if idx is None:
                 return None
-            items[idx].done = True
-            items[idx].completed_at = round(time.time(), 3)
+            new_done = (not items[idx].done) if done is None else bool(done)
+            items[idx].done = new_done
+            items[idx].completed_at = round(time.time(), 3) if new_done else None
             self._save()
             return items[idx].to_dict()
 

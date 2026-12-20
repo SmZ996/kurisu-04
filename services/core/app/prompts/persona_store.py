@@ -21,13 +21,30 @@ _EXPR_LIST = ", ".join(EXPRESSIONS)
 _MOTION_LIST = ", ".join(MOTIONS)
 
 # Locked technical contract appended automatically so user edits never break Live2D animation tags.
-LIVE2D_TAG_PROTOCOL_BLOCK = (
-    "【Live2D 神态演出驱动协议（系统自动挂载）】\n"
-    "- 你可以自然插入表情与动作标签来驱动自己的 Live2D 身体神态，格式严格为 `[exp:表情名]` 与 `[motion:动作名]`，放在句首或情绪转折处，一轮回复最多使用 1～2 次。\n"
-    f"- 合法表情枚举（10 个）：{_EXPR_LIST}\n"
-    f"- 合法动作枚举（26 个，严格区分大小写）：{_MOTION_LIST}\n"
-    "- 除上述方括号标签外，不要写括号或星号舞台动作旁白（例如“（推眼镜）”“*叹气*”）。"
-)
+LIVE2D_TAG_PROTOCOL_BLOCKS: dict[str, str] = {
+    "zh-CN": (
+        "【Live2D 神态演出驱动协议（系统自动挂载）】\n"
+        "- 你可以自然插入表情与动作标签来驱动自己的 Live2D 身体神态，格式严格为 `[exp:表情名]` 与 `[motion:动作名]`，放在句首或情绪转折处，一轮回复最多使用 1～2 次。\n"
+        f"- 合法表情枚举（10 个）：{_EXPR_LIST}\n"
+        f"- 合法动作枚举（26 个，严格区分大小写）：{_MOTION_LIST}\n"
+        "- 除上述方括号标签外，不要写括号或星号舞台动作旁白（例如“（推眼镜）”“*叹气*”）。"
+    ),
+    "en": (
+        "[Live2D Expression & Motion Protocol (Auto-attached)]\n"
+        "- Insert expression/motion tags naturally to drive your Live2D rig: strictly `[exp:expression]` and `[motion:motion]`, placed at sentence openings or emotional turns (at most 1–2 pairs per reply).\n"
+        f"- Valid expressions (10): {_EXPR_LIST}\n"
+        f"- Valid motions (26, case-sensitive): {_MOTION_LIST}\n"
+        "- Do not write parenthetical or asterisk stage directions (e.g. `(pushes glasses)`, `*sigh*`)."
+    ),
+    "ja": (
+        "【Live2D 表情・モーション制御プロトコル（自動付与）】\n"
+        "- 会話の冒頭や感情の切り替わりに、`[exp:表情名]` と `[motion:動作名]` を自然に入れて Live2D の表現を動かせる（1 回の返答につき最大 1〜2 組まで）。\n"
+        f"- 使用可能な表情（10 種）：{_EXPR_LIST}\n"
+        f"- 使用可能なモーション（26 種・大文字小文字厳密）：{_MOTION_LIST}\n"
+        "- 上記の角括弧タグ以外に、`（メガネを直す）` や `*ため息*` のようなト書きは書かないこと。"
+    ),
+}
+LIVE2D_TAG_PROTOCOL_BLOCK = LIVE2D_TAG_PROTOCOL_BLOCKS["zh-CN"]
 
 JAPANESE_VOICE_DUAL_TRACK_BLOCK = (
     "【日语原声配音 + 中文字幕双轨协议（当前语音朗读已开启，必须严格执行）】\n"
@@ -38,6 +55,48 @@ JAPANESE_VOICE_DUAL_TRACK_BLOCK = (
     "  2. `[ja:...]` 外面的气泡正文**只写自然流畅的中文口语字幕**，绝不要在气泡正文里再重复写日文，也绝不要漏掉任何一句的 `[ja:...]`。"
 )
 
+JAPANESE_VOICE_ENGLISH_SUB_BLOCK = (
+    "[Japanese Voice + English Subtitle Dual-Track Protocol (Voice TTS Active — Mandatory)]\n"
+    "- Your voice is synthesized by a Japanese voice model while the desktop bubble displays natural English subtitles. Therefore, **immediately before EVERY English sentence** (split by `.`, `!`, `?`), you MUST prepend `[ja:authentic Japanese spoken line]` followed by the natural English subtitle!\n"
+    "- Format example: `[exp:flustered][motion:shy][ja:ちょっと、勝手にクリスティーナって呼ばないでよ！]Hey, who said you could call me Christina?! [exp:calm][motion:Consider][ja:……まあ、用があるなら聞くけど。]...Fine, if it's actually important, I'm listening.`\n"
+    "- Strict rules:\n"
+    "  1. Inside `[ja:...]`, write authentic Makise Kurisu spoken Japanese (`〜わ`, `〜よ`, `〜でしょ`, `〜じゃない`, `〜かしら`; flustered denials like `ちょっと！`, `べ、別に…`, `助手じゃない！`). Never put English sentences or romaji inside `[ja:...]`.\n"
+    "  2. Outside `[ja:...]`, write ONLY crisp, natural English. Never leak Japanese kana/kanji or romaji into the English bubble text, and never omit `[ja:...]` before any sentence."
+)
+
+JAPANESE_VOICE_SINGLE_TRACK_JA_BLOCK = (
+    "【日本語ボイス・字幕統合ガイド（音声読み上げ有効）】\n"
+    "- 表示字幕と音声合成の両方にそのまま同じ日本語テキストが使われます。**`[ja:...]` タグは付けず**、そのまま自然な牧瀬紅莉栖の話し言葉（`[exp:...][motion:...]` のみ付与）を 1 回だけ出力してください。"
+)
+
+
+def get_live2d_protocol_block(locale: str = "zh-CN") -> str:
+    return LIVE2D_TAG_PROTOCOL_BLOCKS.get(locale, LIVE2D_TAG_PROTOCOL_BLOCK)
+
+
+# Builtin family mapping for seamless preset synchronization on locale switch.
+BUILTIN_PRESET_FAMILIES: tuple[dict[str, str], ...] = (
+    {
+        "zh-CN": "kurisu_amadeus_default",
+        "en": "kurisu_amadeus_en",
+        "ja": "kurisu_amadeus_ja",
+    },
+    {
+        "zh-CN": "kurisu_midnight_lab",
+        "en": "kurisu_midnight_lab_en",
+        "ja": "kurisu_midnight_lab_ja",
+    },
+)
+
+
+def resolve_builtin_sibling(current_id: str, target_locale: str) -> str | None:
+    """Return the same-family builtin preset ID for `target_locale`, or `None` if custom."""
+    loc = target_locale if target_locale in ("zh-CN", "en", "ja") else "zh-CN"
+    for family in BUILTIN_PRESET_FAMILIES:
+        if current_id in family.values():
+            return family.get(loc)
+    return None
+
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 
 
@@ -46,6 +105,7 @@ class PersonaPreset:
     id: str
     name: str
     builtin: bool = False
+    locale: str = "zh-CN"
     character_name: str = "牧濑红莉栖"
     user_address: str = "你"
     identity_setting: str = ""
@@ -83,20 +143,44 @@ class PersonaPreset:
         return asdict(self)
 
 
-def assemble_core_persona_prompt(preset: PersonaPreset) -> str:
-    """Assemble the complete core system persona prompt from structured editable sections."""
-    sections: list[str] = [
-        f"角色名称：{preset.character_name}｜对屏幕前用户的称呼与定位：{preset.user_address}"
-    ]
-    if preset.identity_setting.strip():
-        sections.append(f"【身份与人格设定】\n{preset.identity_setting.strip()}")
-    if preset.behavior_style.strip():
-        sections.append(f"【行为与互动准则】\n{preset.behavior_style.strip()}")
-    if preset.expression_style.strip():
-        sections.append(f"【语言与气泡表达风格】\n{preset.expression_style.strip()}")
+def assemble_core_persona_prompt(preset: PersonaPreset, *, locale: str | None = None) -> str:
+    """Assemble the complete core system persona prompt in the active locale."""
+    eff_locale = locale if locale in ("zh-CN", "en", "ja") else (
+        preset.locale if preset.locale in ("zh-CN", "en", "ja") else "zh-CN"
+    )
+    if eff_locale == "en":
+        sections = [
+            f"Character: {preset.character_name} | Addressing the user: {preset.user_address}"
+        ]
+        if preset.identity_setting.strip():
+            sections.append(f"[Identity & Personality]\n{preset.identity_setting.strip()}")
+        if preset.behavior_style.strip():
+            sections.append(f"[Behavior & Interaction]\n{preset.behavior_style.strip()}")
+        if preset.expression_style.strip():
+            sections.append(f"[Voice & Bubble Style]\n{preset.expression_style.strip()}")
+    elif eff_locale == "ja":
+        sections = [
+            f"キャラクター名：{preset.character_name}｜相手への呼び方・距離感：{preset.user_address}"
+        ]
+        if preset.identity_setting.strip():
+            sections.append(f"【アイデンティティと性格】\n{preset.identity_setting.strip()}")
+        if preset.behavior_style.strip():
+            sections.append(f"【振る舞いと距離感】\n{preset.behavior_style.strip()}")
+        if preset.expression_style.strip():
+            sections.append(f"【口調と吹き出しテンポ】\n{preset.expression_style.strip()}")
+    else:
+        sections = [
+            f"角色名称：{preset.character_name}｜对屏幕前用户的称呼与定位：{preset.user_address}"
+        ]
+        if preset.identity_setting.strip():
+            sections.append(f"【身份与人格设定】\n{preset.identity_setting.strip()}")
+        if preset.behavior_style.strip():
+            sections.append(f"【行为与互动准则】\n{preset.behavior_style.strip()}")
+        if preset.expression_style.strip():
+            sections.append(f"【语言与气泡表达风格】\n{preset.expression_style.strip()}")
     if preset.reference_examples.strip():
         sections.append(preset.reference_examples.strip())
-    sections.append(LIVE2D_TAG_PROTOCOL_BLOCK)
+    sections.append(get_live2d_protocol_block(eff_locale))
     return "\n\n".join(sections)
 
 
@@ -170,21 +254,51 @@ class PersonaStore:
         tmp_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp_file, self.custom_path)
 
+    def sync_builtin_for_locale(self, locale: str, *, persist: bool = False) -> str:
+        """If active preset is builtin, switch to its same-family preset for `locale`.
+
+        Custom user presets (`builtin == False`) are NEVER overwritten.
+        """
+        with self._lock:
+            current = self._presets.get(self._active_id)
+            if current is None or not current.builtin:
+                return self._active_id
+            sibling = resolve_builtin_sibling(self._active_id, locale)
+            if sibling and sibling in self._presets and sibling != self._active_id:
+                self._active_id = sibling
+                if persist:
+                    self._persist_locked()
+            return self._active_id
+
+    def has_custom_active_override(self) -> bool:
+        """Return True when `persona.custom.json` exists and points to a custom/non-default preset."""
+        if not self.custom_path.is_file():
+            return False
+        try:
+            raw = json.loads(self.custom_path.read_text(encoding="utf-8"))
+            cand = str(raw.get("active_preset_id", "") or "").strip()
+            if not cand:
+                return False
+            return cand not in self._factory_presets or cand != "kurisu_amadeus_default"
+        except Exception:
+            return False
+
     def active_preset(self) -> PersonaPreset:
         with self._lock:
             return copy.deepcopy(self._presets[self._active_id])
 
-    def get_view(self) -> dict[str, Any]:
+    def get_view(self, *, locale: str | None = None) -> dict[str, Any]:
         with self._lock:
             default_p = self._factory_presets.get(self._active_id) or next(
                 iter(self._factory_presets.values())
             )
+            eff_loc = locale if locale in ("zh-CN", "en", "ja") else default_p.locale
             return {
                 "ok": True,
                 "active_preset_id": self._active_id,
                 "presets": [p.to_dict() for p in self._presets.values()],
                 "default_preset": default_p.to_dict(),
-                "live2d_protocol_preview": LIVE2D_TAG_PROTOCOL_BLOCK,
+                "live2d_protocol_preview": get_live2d_protocol_block(eff_loc),
             }
 
     def apply_mutation(self, body: dict[str, Any]) -> dict[str, Any]:

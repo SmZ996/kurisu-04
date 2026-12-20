@@ -2,6 +2,15 @@ import './settings.css';
 import { MemoryTabController } from './memoryTab';
 import { SttPanelController } from './sttPanel';
 import { ToolsTabController } from './toolsTab';
+import { McpPanelController } from './mcpPanel';
+import { applySettingsLocale } from './settingsI18n';
+import {
+  formatLocaleDisplayName,
+  normalizeLocalePreference,
+  t,
+  type LocalePreference,
+  type SupportedLocale
+} from '../../shared/i18n';
 import type {
   AudioSettingsSavePayload,
   AudioSettingsView,
@@ -48,6 +57,10 @@ const closeBtn = document.getElementById('close-btn') as HTMLButtonElement;
 const cancelBtn = document.getElementById('cancel-btn') as HTMLButtonElement;
 const saveBtn = document.getElementById('save-btn') as HTMLButtonElement;
 const feedbackMsg = document.getElementById('feedback-msg') as HTMLSpanElement;
+const localeSelect = document.getElementById('settings-locale-select') as HTMLSelectElement | null;
+
+let currentLocale: SupportedLocale = 'zh-CN';
+let currentLocalePref: LocalePreference = 'auto';
 
 const urlTabParam = new URLSearchParams(window.location.search).get('tab');
 let activeTab: SettingsTabName =
@@ -168,9 +181,38 @@ const toolsTab = new ToolsTabController({
   setFeedback
 });
 
+const mcpPanel = new McpPanelController({
+  desktop,
+  setFeedback
+});
+
 function setFeedback(msg: string, tone: 'neutral' | 'ok' | 'err' = 'neutral'): void {
   feedbackMsg.textContent = msg;
   feedbackMsg.className = `feedback-msg${tone === 'ok' ? ' ok' : tone === 'err' ? ' err' : ''}`;
+}
+
+function refreshSaveButtonLabel(): void {
+  saveBtn.textContent =
+    activeTab === 'persona'
+      ? t(currentLocale, 'settings.save.persona')
+      : activeTab === 'api'
+        ? t(currentLocale, 'settings.save.api')
+        : activeTab === 'audio'
+          ? t(currentLocale, 'settings.save.audio')
+          : activeTab === 'tools'
+            ? t(currentLocale, 'settings.save.tools')
+            : t(currentLocale, 'settings.save.memory');
+}
+
+function applyLocaleView(locale: SupportedLocale, pref: LocalePreference): void {
+  currentLocale = locale;
+  currentLocalePref = pref;
+  document.title = t(locale, 'settings.title');
+  if (localeSelect) {
+    localeSelect.value = pref;
+  }
+  applySettingsLocale(document, locale);
+  refreshSaveButtonLabel();
 }
 
 function switchTab(nextTab: SettingsTabName): void {
@@ -190,15 +232,7 @@ function switchTab(nextTab: SettingsTabName): void {
   paneAudio.classList.toggle('hidden', !isAudio);
   paneMemory.classList.toggle('hidden', !isMemory);
   paneTools.classList.toggle('hidden', !isTools);
-  saveBtn.textContent = isPersona
-    ? '保存人设并立即生效'
-    : isApi
-      ? '保存 API 配置并立即生效'
-      : isAudio
-        ? '保存语音与听觉设置并生效'
-        : isTools
-          ? '保存工具与安全设置并生效'
-          : '刷新记忆列表';
+  refreshSaveButtonLabel();
   setFeedback('');
   if (isAudio && desktop) {
     void Promise.all([desktop.getAudioSettings(), desktop.getSttSettings()]).then(
@@ -211,6 +245,7 @@ function switchTab(nextTab: SettingsTabName): void {
     void memoryTab.refresh(true);
   } else if (isTools && desktop) {
     void toolsTab.refresh(true);
+    void mcpPanel.refresh(true);
   }
 }
 
@@ -1001,13 +1036,19 @@ saveBtn.addEventListener('click', async () => {
       setFeedback('正在刷新记忆列表…');
       await memoryTab.refresh(false);
     } else if (activeTab === 'tools') {
-      setFeedback('正在保存实用工具与安全设置…');
+      setFeedback('正在保存实用工具、安全护栏与 MCP 扩展坞设置…');
+      // Sequential save prevents concurrent read-modify-write collisions on config/settings.toml
       const view = await desktop.saveToolsSettings(toolsTab.collectPayload());
-      if (view && view.ok !== false) {
+      const mcpView = await desktop.saveMcpSettings(mcpPanel.collectPayload());
+      if (view && view.ok !== false && mcpView && mcpView.ok !== false) {
         toolsTab.renderView(view, true);
-        setFeedback('实用工具与安全设置已保存并立即生效！', 'ok');
+        mcpPanel.renderView(mcpView, true);
+        setFeedback('实用工具、安全护栏与 MCP 扩展坞设置已保存并立即生效！', 'ok');
       } else {
-        setFeedback(view?.error || '保存实用工具与安全设置失败', 'err');
+        setFeedback(
+          view?.error || mcpView?.error || '保存实用工具或 MCP 扩展坞设置失败',
+          'err'
+        );
       }
     } else {
       const model = getEffectivePrimaryModel();
@@ -1052,20 +1093,45 @@ async function init(): Promise<void> {
     switchTab(tab);
   });
 
-  const [personaView, llmView, audioView, sttView, memoryView, toolsView] = await Promise.all([
-    desktop.getPersonaSettings(),
-    desktop.getLlmSettings(),
-    desktop.getAudioSettings(),
-    desktop.getSttSettings(),
-    desktop.getMemories(),
-    desktop.getToolsSettings()
-  ]);
+  desktop.onLocaleChanged((locView) => {
+    applyLocaleView(locView.locale, locView.preference);
+    void desktop.getPersonaSettings().then((pv) => renderPersonaView(pv));
+  });
+
+  if (localeSelect) {
+    localeSelect.addEventListener('change', async () => {
+      const nextPref = normalizeLocalePreference(localeSelect.value);
+      const res = await desktop.setLocalePreference(nextPref, true);
+      applyLocaleView(res.locale, res.preference);
+      // Automatically reload Tab 1 persona list so synced EN/JA/ZH official preset appears immediately
+      const pv = await desktop.getPersonaSettings();
+      renderPersonaView(pv);
+      setFeedback(
+        t(res.locale, 'settings.langSwitched', { lang: formatLocaleDisplayName(res.locale) }),
+        'ok'
+      );
+    });
+  }
+
+  const [personaView, llmView, audioView, sttView, memoryView, toolsView, mcpView, localeView] =
+    await Promise.all([
+      desktop.getPersonaSettings(),
+      desktop.getLlmSettings(),
+      desktop.getAudioSettings(),
+      desktop.getSttSettings(),
+      desktop.getMemories(),
+      desktop.getToolsSettings(),
+      desktop.getMcpSettings(),
+      desktop.getLocaleSettings()
+    ]);
+  applyLocaleView(localeView.locale, localeView.preference);
   renderPersonaView(personaView);
   renderLlmView(llmView);
   renderAudioView(audioView);
   sttPanel.renderView(sttView);
   memoryTab.renderView(memoryView);
   toolsTab.renderView(toolsView, true);
+  mcpPanel.renderView(mcpView, true);
 
   if (llmView.ok && llmView.primary.base_url && llmView.primary.has_api_key) {
     await fetchModelsForSource('primary', true);

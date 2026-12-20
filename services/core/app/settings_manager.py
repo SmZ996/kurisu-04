@@ -113,6 +113,13 @@ def _format_toml_value(val: Any) -> str:
             return "\n".join(lines)
         items = ", ".join(_format_toml_value(x) for x in val)
         return f"[{items}]"
+    if isinstance(val, dict):
+        pairs = ", ".join(
+            f"{_format_toml_key(str(k))} = {_format_toml_value(v)}"
+            for k, v in val.items()
+            if v is not None
+        )
+        return f"{{ {pairs} }}" if pairs else "{}"
     raise TypeError(f"Unsupported TOML value type: {type(val)!r}")
 
 
@@ -1407,3 +1414,190 @@ def save_tools_settings(config: RuntimeConfigStore, body: dict[str, Any]) -> dic
 
         _persist_toml_atomically(config, current)
         return get_tools_settings_view(config)
+
+
+# ---------------------------------------------------------------------------
+# v2.0 Phase 7: Lightweight Safe MCP Client Dock Settings
+# ---------------------------------------------------------------------------
+
+def _merge_secret_dict(
+    existing: dict[str, Any],
+    incoming: Any,
+    clear_keys: list[str] | tuple[str, ...] = (),
+) -> dict[str, str]:
+    merged: dict[str, str] = {
+        str(k): str(v) for k, v in (existing or {}).items() if str(k).strip() and v is not None
+    }
+    for ck in clear_keys or ():
+        merged.pop(str(ck).strip(), None)
+    if isinstance(incoming, dict):
+        for k, v in incoming.items():
+            sk = str(k or "").strip()
+            if not sk or v is None:
+                continue
+            sv = str(v)
+            # Empty string preserves existing secret key unless explicitly cleared via clear_*_keys.
+            if sv == "" and sk in merged:
+                continue
+            merged[sk] = sv
+    return merged
+
+
+def save_mcp_settings(config: RuntimeConfigStore, body: dict[str, Any]) -> None:
+    """Atomically persist `[mcp]` servers preserving un-retyped `env` / `headers` secrets."""
+    from app.mcp.client import sanitize_server_id
+
+    with _SETTINGS_WRITE_LOCK:
+        current = config.raw()
+        mcp_cur = current.setdefault("mcp", {})
+        if "enabled" in body:
+            mcp_cur["enabled"] = bool(body["enabled"])
+
+        existing_by_id: dict[str, dict[str, Any]] = {}
+        for old in mcp_cur.get("servers") or []:
+            if isinstance(old, dict):
+                oid = sanitize_server_id(str(old.get("id") or old.get("name") or "server"))
+                existing_by_id[oid] = old
+
+        raw_servers = body.get("servers")
+        if raw_servers is not None:
+            if not isinstance(raw_servers, list):
+                raise ValueError("`servers` 必须为数组")
+            new_servers: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for entry in raw_servers:
+                if not isinstance(entry, dict):
+                    continue
+                sid = sanitize_server_id(str(entry.get("id") or entry.get("name") or "server"))
+                if sid in seen_ids:
+                    idx = 2
+                    while f"{sid}_{idx}" in seen_ids:
+                        idx += 1
+                    sid = f"{sid}_{idx}"[:32]
+                seen_ids.add(sid)
+
+                old_srv = existing_by_id.get(sid, {})
+                transport = str(entry.get("transport") or old_srv.get("transport") or "stdio").strip().lower()
+                if transport not in ("stdio", "http"):
+                    raise ValueError(f"不支持的 MCP transport：{transport!r}")
+
+                env_merged = _merge_secret_dict(
+                    old_srv.get("env") if isinstance(old_srv.get("env"), dict) else {},
+                    entry.get("env"),
+                    entry.get("clear_env_keys") or (),
+                )
+                hdr_merged = _merge_secret_dict(
+                    old_srv.get("headers") if isinstance(old_srv.get("headers"), dict) else {},
+                    entry.get("headers"),
+                    entry.get("clear_header_keys") or (),
+                )
+                args_raw = entry.get("args", old_srv.get("args", []))
+                args_list = [str(a) for a in args_raw] if isinstance(args_raw, list) else []
+
+                new_servers.append(
+                    {
+                        "id": sid,
+                        "name": str(entry.get("name") or old_srv.get("name") or sid).strip() or sid,
+                        "enabled": bool(entry.get("enabled", True)),
+                        "transport": transport,
+                        "command": str(entry.get("command", old_srv.get("command", "")) or "").strip(),
+                        "args": args_list,
+                        "env": env_merged,
+                        "url": str(entry.get("url", old_srv.get("url", "")) or "").strip(),
+                        "headers": hdr_merged,
+                        "require_confirm": bool(entry.get("require_confirm", True)),
+                        "timeout_sec": max(1.0, float(entry.get("timeout_sec", 15.0) or 15.0)),
+                    }
+                )
+            mcp_cur["servers"] = new_servers
+
+        _persist_toml_atomically(config, current)
+
+
+def merge_mcp_server_for_probe(config: RuntimeConfigStore, body: dict[str, Any]) -> dict[str, Any]:
+    """Merge existing stored `env`/`headers` into a probe request payload by server `id`."""
+    from app.mcp.client import sanitize_server_id
+
+    sid = sanitize_server_id(str(body.get("id") or body.get("name") or "server"))
+    old_srv: dict[str, Any] = {}
+    for item in config.get_mcp_config().get("servers") or []:
+        if isinstance(item, dict) and sanitize_server_id(str(item.get("id") or "")) == sid:
+            old_srv = item
+            break
+
+    env_merged = _merge_secret_dict(
+        old_srv.get("env") if isinstance(old_srv.get("env"), dict) else {},
+        body.get("env"),
+        body.get("clear_env_keys") or (),
+    )
+    hdr_merged = _merge_secret_dict(
+        old_srv.get("headers") if isinstance(old_srv.get("headers"), dict) else {},
+        body.get("headers"),
+        body.get("clear_header_keys") or (),
+    )
+    args_raw = body.get("args", old_srv.get("args", []))
+    return {
+        "id": sid,
+        "name": str(body.get("name") or old_srv.get("name") or sid),
+        "transport": str(body.get("transport") or old_srv.get("transport") or "stdio").strip().lower(),
+        "command": str(body.get("command", old_srv.get("command", "")) or "").strip(),
+        "args": [str(a) for a in args_raw] if isinstance(args_raw, list) else [],
+        "env": env_merged,
+        "url": str(body.get("url", old_srv.get("url", "")) or "").strip(),
+        "headers": hdr_merged,
+        "require_confirm": bool(body.get("require_confirm", True)),
+        "timeout_sec": max(1.0, float(body.get("timeout_sec", 15.0) or 15.0)),
+    }
+
+
+# ---------------------------------------------------------------------------
+# v2.0 Phase 8: Global Trilingual Locale Settings (`zh-CN / en / ja`)
+# ---------------------------------------------------------------------------
+
+def get_locale_settings_view(
+    config: RuntimeConfigStore,
+    persona_store: Any = None,
+) -> dict[str, Any]:
+    """Return exact locked response contract for `GET /api/settings/locale`."""
+    active_id = ""
+    if persona_store is not None:
+        try:
+            active_id = str(persona_store.active_preset().id)
+        except Exception:
+            active_id = ""
+    return {
+        "ok": True,
+        "preference": config.get_locale_preference(),
+        "locale": config.resolve_active_locale(),
+        "active_preset_id": active_id,
+    }
+
+
+def save_locale_settings(
+    config: RuntimeConfigStore,
+    body: dict[str, Any],
+    persona_store: Any = None,
+) -> dict[str, Any]:
+    """Atomically persist `[app].locale` (never touches `[tts].voice_language`) & optionally sync builtin preset."""
+    from app.config import normalize_locale_preference
+
+    raw_pref = body.get("preference")
+    if raw_pref is None:
+        raw_pref = body.get("locale")
+    if raw_pref is None or not isinstance(raw_pref, str):
+        raise ValueError("Missing `preference` (expected one of 'auto', 'zh-CN', 'en', 'ja')")
+
+    normalized_pref = normalize_locale_preference(raw_pref)
+    sync_builtin = bool(body.get("sync_builtin_persona", True))
+
+    with _SETTINGS_WRITE_LOCK:
+        current = config.raw()
+        app_sec = current.setdefault("app", {})
+        app_sec["locale"] = normalized_pref
+        _persist_toml_atomically(config, current)
+
+    resolved = config.resolve_active_locale()
+    if sync_builtin and persona_store is not None and hasattr(persona_store, "sync_builtin_for_locale"):
+        persona_store.sync_builtin_for_locale(resolved, persist=True)
+
+    return get_locale_settings_view(config, persona_store)

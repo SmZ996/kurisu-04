@@ -21,7 +21,8 @@ export default defineConfig({
         main: path.resolve(__dirname, 'index.html'),
         input: path.resolve(__dirname, 'input.html'),
         snip: path.resolve(__dirname, 'snip.html'),
-        settings: path.resolve(__dirname, 'settings.html')
+        settings: path.resolve(__dirname, 'settings.html'),
+        notebook: path.resolve(__dirname, 'notebook.html')
       }
     }
   },

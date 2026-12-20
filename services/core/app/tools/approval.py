@@ -103,6 +103,27 @@ class ToolApprovalGate:
         )
         self._pending[prompt_id] = pending
 
+        loc = self.config.resolve_active_locale()
+        yes_label = (
+            "[F8] Approve"
+            if loc == "en"
+            else ("[F8] 承認して実行" if loc == "ja" else "[F8] 批准执行")
+        )
+        no_label = (
+            "[F9] Reject"
+            if loc == "en"
+            else ("[F9] 却下・キャンセル" if loc == "ja" else "[F9] 驳回取消")
+        )
+        waiting_text = (
+            f"Awaiting [F8/F9] approval: {action_title}"
+            if loc == "en"
+            else (
+                f"[F8/F9] 承認待ち：{action_title}"
+                if loc == "ja"
+                else f"等待 [F8/F9] 审批：{action_title}"
+            )
+        )
+
         msg = AssistantConfirmPromptMessage(
             id=f"srv-{uuid.uuid4().hex[:8]}",
             ts=round(time.time(), 3),
@@ -110,15 +131,15 @@ class ToolApprovalGate:
                 prompt_id=prompt_id,
                 app_name=action_title[:48],
                 text=preview_text[:800],
-                yes_label="[F8] 批准执行",
-                no_label="[F9] 驳回取消",
+                yes_label=yes_label,
+                no_label=no_label,
                 timeout_sec=max(5, min(120, int(timeout_sec))),
                 default_choice="no",
             ),
         )
         try:
             if on_status is not None:
-                await on_status(f"等待 [F8/F9] 审批：{action_title}", "awaiting_confirm")
+                await on_status(waiting_text, "awaiting_confirm")
             sent = await self._broadcast(msg)
             if sent <= 0:
                 logger.warning("No connected desktop client to approve %s; rejecting safely", prompt_id)

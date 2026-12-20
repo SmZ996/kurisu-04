@@ -5,6 +5,7 @@
  */
 
 import type { AssistantConfirmPromptMessage, ConfirmChoice } from '../../shared/protocol';
+import { t, type SupportedLocale } from '../../shared/i18n';
 
 export interface ConfirmBarOptions {
   container: HTMLElement;
@@ -35,6 +36,7 @@ export class ConfirmBar {
 
   private activePrompt: AssistantConfirmPromptMessage['payload'] | null = null;
   private toolConfirmMode = false;
+  private locale: SupportedLocale = 'zh-CN';
   private countdownTimer: number | null = null;
   private expiresAt = 0;
 
@@ -93,6 +95,18 @@ export class ConfirmBar {
     options.container.appendChild(this.root);
   }
 
+  setLocale(locale: SupportedLocale): void {
+    this.locale = locale;
+    this.rememberLabelEl.textContent = this.toolConfirmMode
+      ? t(this.locale, 'confirm.rememberTool')
+      : t(this.locale, 'confirm.rememberApp');
+    if (this.activePrompt && !this.activePrompt.app_name) {
+      this.appTagEl.textContent = this.toolConfirmMode
+        ? t(this.locale, 'confirm.toolApp')
+        : t(this.locale, 'confirm.defaultApp');
+    }
+  }
+
   isVisible(): boolean {
     return this.activePrompt !== null;
   }
@@ -118,12 +132,12 @@ export class ConfirmBar {
     this.toolConfirmMode = isToolConfirmPromptId(payload.prompt_id);
     if (this.toolConfirmMode) {
       this.root.classList.add('tool-confirm');
-      this.appTagEl.textContent = payload.app_name || '本地文件安全审批';
-      this.rememberLabelEl.textContent = TOOL_CONFIRM_REMEMBER_LABEL;
+      this.appTagEl.textContent = payload.app_name || t(this.locale, 'confirm.toolApp');
+      this.rememberLabelEl.textContent = t(this.locale, 'confirm.rememberTool');
     } else {
       this.root.classList.remove('tool-confirm');
-      this.appTagEl.textContent = payload.app_name || '桌面检测';
-      this.rememberLabelEl.textContent = DEFAULT_REMEMBER_LABEL;
+      this.appTagEl.textContent = payload.app_name || t(this.locale, 'confirm.defaultApp');
+      this.rememberLabelEl.textContent = t(this.locale, 'confirm.rememberApp');
     }
     this.textEl.textContent = payload.text;
     this.yesBtn.textContent = payload.yes_label;
