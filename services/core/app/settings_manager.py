@@ -1515,7 +1515,7 @@ def save_mcp_settings(config: RuntimeConfigStore, body: dict[str, Any]) -> None:
 
 
 def merge_mcp_server_for_probe(config: RuntimeConfigStore, body: dict[str, Any]) -> dict[str, Any]:
-    """Merge existing stored `env`/`headers` into a probe request payload by server `id`."""
+    """Merge existing stored `env`/`headers` into a probe request payload ONLY when endpoint matches."""
     from app.mcp.client import sanitize_server_id
 
     sid = sanitize_server_id(str(body.get("id") or body.get("name") or "server"))
@@ -1525,25 +1525,53 @@ def merge_mcp_server_for_probe(config: RuntimeConfigStore, body: dict[str, Any])
             old_srv = item
             break
 
+    resolved_transport = str(body.get("transport") or old_srv.get("transport") or "stdio").strip().lower()
+    resolved_command = str(body.get("command", old_srv.get("command", "")) or "").strip()
+    args_raw = body.get("args", old_srv.get("args", []))
+    resolved_args = [str(a) for a in args_raw] if isinstance(args_raw, list) else []
+    resolved_url = str(body.get("url", old_srv.get("url", "")) or "").strip()
+
+    old_transport = str(old_srv.get("transport") or "stdio").strip().lower()
+    old_command = str(old_srv.get("command") or "").strip()
+    old_args_raw = old_srv.get("args")
+    old_args = [str(a) for a in old_args_raw] if isinstance(old_args_raw, list) else []
+    old_url = str(old_srv.get("url") or "").strip()
+
+    # Security boundary: stored env/headers secrets are ONLY reused if transport, command, args, and url
+    # match the saved entry verbatim. Substituted commands/URLs never inherit stored credentials.
+    can_reuse_stored_secrets = bool(
+        old_srv
+        and resolved_transport == old_transport
+        and resolved_command == old_command
+        and resolved_args == old_args
+        and resolved_url == old_url
+    )
+
+    base_env = old_srv.get("env") if (can_reuse_stored_secrets and isinstance(old_srv.get("env"), dict)) else {}
+    base_headers = (
+        old_srv.get("headers")
+        if (can_reuse_stored_secrets and isinstance(old_srv.get("headers"), dict))
+        else {}
+    )
+
     env_merged = _merge_secret_dict(
-        old_srv.get("env") if isinstance(old_srv.get("env"), dict) else {},
+        base_env,
         body.get("env"),
         body.get("clear_env_keys") or (),
     )
     hdr_merged = _merge_secret_dict(
-        old_srv.get("headers") if isinstance(old_srv.get("headers"), dict) else {},
+        base_headers,
         body.get("headers"),
         body.get("clear_header_keys") or (),
     )
-    args_raw = body.get("args", old_srv.get("args", []))
     return {
         "id": sid,
         "name": str(body.get("name") or old_srv.get("name") or sid),
-        "transport": str(body.get("transport") or old_srv.get("transport") or "stdio").strip().lower(),
-        "command": str(body.get("command", old_srv.get("command", "")) or "").strip(),
-        "args": [str(a) for a in args_raw] if isinstance(args_raw, list) else [],
+        "transport": resolved_transport,
+        "command": resolved_command,
+        "args": resolved_args,
         "env": env_merged,
-        "url": str(body.get("url", old_srv.get("url", "")) or "").strip(),
+        "url": resolved_url,
         "headers": hdr_merged,
         "require_confirm": bool(body.get("require_confirm", True)),
         "timeout_sec": max(1.0, float(body.get("timeout_sec", 15.0) or 15.0)),

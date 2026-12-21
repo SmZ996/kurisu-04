@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
+import os
 import time
 import uuid
 from collections import deque
@@ -11,7 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import Body, FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
 from app.config import RuntimeConfigStore
@@ -81,6 +83,68 @@ from app.protocol import (
 )
 
 logger = logging.getLogger("kurisu04.core")
+
+
+_ALLOWED_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]", "testserver"})
+
+
+def _extract_hostname_from_host_header(raw_host: str | None) -> str:
+    if not raw_host:
+        return ""
+    host = raw_host.strip().lower()
+    if not host:
+        return ""
+    if host.startswith("["):
+        bracket_end = host.find("]")
+        return host[: bracket_end + 1] if bracket_end != -1 else host
+    if ":" in host:
+        return host.split(":", 1)[0].strip()
+    return host
+
+
+def is_allowed_local_host(raw_host: str | None) -> bool:
+    """Reject DNS-rebinding Host headers targeting 127.0.0.1."""
+    hostname = _extract_hostname_from_host_header(raw_host)
+    if not hostname:
+        return True
+    return hostname in _ALLOWED_LOCAL_HOSTS
+
+
+def is_allowed_local_origin(raw_origin: str | None, *, allow_dev_localhost: bool = False) -> bool:
+    """Reject browser cross-site Origin headers (websites / cross-site WS hijacking)."""
+    if raw_origin is None:
+        return True
+    origin = raw_origin.strip().lower()
+    if not origin or origin == "null":
+        return True
+    if origin.startswith("file://") or origin.startswith("kurisu-asset://"):
+        return True
+    if allow_dev_localhost and (
+        origin.startswith("http://127.0.0.1:")
+        or origin == "http://127.0.0.1"
+        or origin.startswith("http://localhost:")
+        or origin == "http://localhost"
+    ):
+        return True
+    return False
+
+
+def _extract_bearer_or_header_token(headers: Any) -> str:
+    direct = (headers.get("x-kurisu-token") or "").strip()
+    if direct:
+        return direct
+    auth = (headers.get("authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
+
+
+def _verify_gateway_token(provided: str, expected: str) -> bool:
+    if not expected:
+        return True
+    if not provided:
+        return False
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _new_id(prefix: str) -> str:
@@ -215,8 +279,13 @@ def create_app(
     tool_approval: ToolApprovalGate | None = None,
     mcp_manager: MCPManager | None = None,
     start_perception_loops: bool = True,
+    auth_token: str | None = None,
 ) -> FastAPI:
     store = config_store if config_store is not None else RuntimeConfigStore()
+    expected_auth_token = (
+        auth_token if auth_token is not None else os.environ.get("KURISU_GATEWAY_TOKEN", "")
+    ).strip()
+    allow_dev_origin = os.environ.get("KURISU_ALLOW_DEV_ORIGIN", "").strip() == "1"
     active_persona = persona_store if persona_store is not None else DEFAULT_PERSONA_STORE
     # Auto-align builtin persona family to resolved OS/configured locale on first run
     # (never overrides user-selected custom presets in persona.custom.json).
@@ -580,8 +649,71 @@ def create_app(
             if active_memory is not None and owns_memory:
                 await active_memory.stop()
 
-    app = FastAPI(title="Kurisu 04 Local Core Gateway", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="Kurisu 04 Local Core Gateway",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     app.state.gateway = state
+    app.state.auth_token_enabled = bool(expected_auth_token)
+
+    @app.middleware("http")
+    async def local_gateway_security_guard(request: Request, call_next: Any) -> Any:
+        raw_host = request.headers.get("host")
+        if not is_allowed_local_host(raw_host):
+            logger.warning("Blocked HTTP request with untrusted Host header: %r", raw_host)
+            return JSONResponse(
+                status_code=403,
+                content={"ok": False, "error": "Forbidden host header (DNS rebinding guard)"},
+            )
+
+        raw_origin = request.headers.get("origin")
+        if not is_allowed_local_origin(raw_origin, allow_dev_localhost=allow_dev_origin):
+            logger.warning("Blocked HTTP request with untrusted Origin header: %r", raw_origin)
+            return JSONResponse(
+                status_code=403,
+                content={"ok": False, "error": "Forbidden cross-site origin"},
+            )
+
+        if expected_auth_token and request.url.path != "/health":
+            provided_tok = _extract_bearer_or_header_token(request.headers)
+            if not _verify_gateway_token(provided_tok, expected_auth_token):
+                logger.warning("Rejected unauthenticated HTTP request to %s", request.url.path)
+                return JSONResponse(
+                    status_code=401,
+                    content={"ok": False, "error": "Unauthorized local gateway request"},
+                )
+
+        return await call_next(request)
+
+    async def _authorize_websocket_or_close(websocket: WebSocket, endpoint_label: str) -> bool:
+        raw_host = websocket.headers.get("host")
+        if not is_allowed_local_host(raw_host):
+            logger.warning("Rejected %s WS handshake with untrusted Host: %r", endpoint_label, raw_host)
+            await websocket.close(code=1008)
+            return False
+
+        raw_origin = websocket.headers.get("origin")
+        if not is_allowed_local_origin(raw_origin, allow_dev_localhost=allow_dev_origin):
+            logger.warning("Rejected %s WS handshake with untrusted Origin: %r", endpoint_label, raw_origin)
+            await websocket.close(code=1008)
+            return False
+
+        if expected_auth_token:
+            ws_tok = (
+                websocket.query_params.get("token")
+                or _extract_bearer_or_header_token(websocket.headers)
+                or ""
+            ).strip()
+            if not _verify_gateway_token(ws_tok, expected_auth_token):
+                logger.warning("Rejected unauthenticated %s WS handshake", endpoint_label)
+                await websocket.close(code=1008)
+                return False
+
+        return True
     app.state.config = store
     app.state.router = active_router
     app.state.memory = active_memory
@@ -1339,6 +1471,8 @@ def create_app(
 
     @app.websocket(ws_path)
     async def websocket_endpoint(websocket: WebSocket) -> None:
+        if not await _authorize_websocket_or_close(websocket, ws_path):
+            return
         await websocket.accept()
         async with state._send_lock:
             state.connections.add(websocket)
@@ -1461,6 +1595,8 @@ def create_app(
 
     @app.websocket("/ws/audio")
     async def audio_websocket_endpoint(websocket: WebSocket) -> None:
+        if not await _authorize_websocket_or_close(websocket, "/ws/audio"):
+            return
         await websocket.accept()
         async with active_stt_manager._send_lock:
             active_stt_manager.connections.add(websocket)
@@ -1494,6 +1630,8 @@ def create_app(
 
     @app.websocket("/ws/tasks")
     async def tasks_websocket_endpoint(websocket: WebSocket) -> None:
+        if not await _authorize_websocket_or_close(websocket, "/ws/tasks"):
+            return
         await websocket.accept()
         async with active_task_runner._send_lock:
             active_task_runner.connections.add(websocket)

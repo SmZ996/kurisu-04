@@ -54,6 +54,7 @@ export interface AudioPlaybackStatePayload {
 
 export interface AudioWsClientOptions {
   url?: string;
+  authToken?: string;
   onStatus?: (msg: SttStatusMessage) => void;
   onTranscript?: (msg: SttTranscriptMessage) => void;
   onInterrupt?: (msg: SttInterruptMessage) => void;
@@ -109,6 +110,7 @@ export function parseAudioServerMessage(raw: string): AudioServerMessage | null 
 
 export class AudioWsClient {
   private readonly url: string;
+  private authToken: string;
   private readonly options: AudioWsClientOptions;
 
   private ws: WebSocket | null = null;
@@ -120,7 +122,18 @@ export class AudioWsClient {
 
   constructor(options: AudioWsClientOptions = {}) {
     this.url = options.url ?? AUDIO_WS_URL;
+    this.authToken = (options.authToken ?? '').trim();
     this.options = options;
+  }
+
+  setAuthToken(token?: string): void {
+    this.authToken = (token ?? '').trim();
+  }
+
+  private buildAuthenticatedUrl(): string {
+    if (!this.authToken) return this.url;
+    const sep = this.url.includes('?') ? '&' : '?';
+    return `${this.url}${sep}token=${encodeURIComponent(this.authToken)}`;
   }
 
   getStatus(): AudioWsConnectionStatus {
@@ -138,7 +151,7 @@ export class AudioWsClient {
 
     this.setStatus('connecting');
     try {
-      const ws = new WebSocket(this.url);
+      const ws = new WebSocket(this.buildAuthenticatedUrl());
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
 

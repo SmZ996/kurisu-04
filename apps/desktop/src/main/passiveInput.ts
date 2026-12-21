@@ -71,6 +71,50 @@ export function readClipboardAsAttachment(): ClipboardReadResult {
   };
 }
 
+const SENSITIVE_BASENAMES = new Set([
+  'settings.toml',
+  'persona.custom.json',
+  '.env',
+  '.npmrc',
+  '.pypirc',
+  '.netrc',
+  'credentials.json',
+  'client_secret.json'
+]);
+
+const ALLOWED_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
+
+const SENSITIVE_EXTENSIONS = new Set([
+  '.pem',
+  '.key',
+  '.pfx',
+  '.p12',
+  '.kdbx',
+  '.jks',
+  '.keystore'
+]);
+
+const SENSITIVE_SSH_PREFIXES = ['id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa'];
+
+export function isSensitiveLocalFilePath(resolvedPath: string): boolean {
+  const lowerName = path.basename(resolvedPath).trim().toLowerCase();
+  if (!lowerName) return false;
+  if (SENSITIVE_BASENAMES.has(lowerName)) return true;
+  if (lowerName.startsWith('.env.') && !ALLOWED_ENV_TEMPLATES.has(lowerName)) {
+    return true;
+  }
+  for (const prefix of SENSITIVE_SSH_PREFIXES) {
+    if (lowerName === prefix || lowerName.startsWith(`${prefix}.`) || lowerName.startsWith(`${prefix}_`)) {
+      return true;
+    }
+  }
+  const ext = path.extname(lowerName);
+  if (ext && SENSITIVE_EXTENSIONS.has(ext)) {
+    return true;
+  }
+  return false;
+}
+
 export function readLocalFilesAsAttachments(filePaths: string[]): LocalFilesReadResult {
   const attachments: PendingAttachment[] = [];
   const warnings: string[] = [];
@@ -79,6 +123,11 @@ export function readLocalFilesAsAttachments(filePaths: string[]): LocalFilesRead
     if (!rawPath || typeof rawPath !== 'string') continue;
     const resolved = path.resolve(rawPath);
     const name = path.basename(resolved);
+
+    if (isSensitiveLocalFilePath(resolved)) {
+      warnings.push(`已拦截敏感凭据或密钥文件：${name}`);
+      continue;
+    }
 
     let stat: fs.Stats;
     try {

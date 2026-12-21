@@ -3,7 +3,7 @@ import {
   BrowserWindow,
   desktopCapturer,
   globalShortcut,
-  ipcMain,
+  ipcMain as rawIpcMain,
   net,
   protocol,
   screen,
@@ -12,7 +12,7 @@ import {
 } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   IPC_CHANNELS,
   adaptBackendArtifactDetail,
@@ -84,8 +84,79 @@ const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 
 // Resolve paths robustly: in packaged distribution, extraResources live directly under process.resourcesPath
 const DESKTOP_ROOT = path.resolve(__dirname, '../..');
+const TRUSTED_RENDERER_DIR = path.resolve(DESKTOP_ROOT, 'dist/renderer');
 const REPO_ROOT = app.isPackaged ? process.resourcesPath : path.resolve(DESKTOP_ROOT, '../..');
 const MODEL_ASSET_ROOT = path.resolve(REPO_ROOT, 'assets/model/Kurisu04');
+
+export function isTrustedRendererUrl(rawUrl: string | undefined | null): boolean {
+  const urlStr = String(rawUrl ?? '').trim();
+  if (!urlStr) return false;
+  if (DEV_SERVER_URL) {
+    const devOrigin = DEV_SERVER_URL.replace(/\/+$/, '');
+    if (urlStr === devOrigin || urlStr.startsWith(`${devOrigin}/`)) {
+      return true;
+    }
+  }
+  if (!urlStr.toLowerCase().startsWith('file://')) {
+    return false;
+  }
+  try {
+    const parsed = new URL(urlStr);
+    const resolvedFile = path.resolve(fileURLToPath(parsed));
+    const normBase =
+      process.platform === 'win32'
+        ? `${TRUSTED_RENDERER_DIR.toLowerCase()}${path.sep}`
+        : `${TRUSTED_RENDERER_DIR}${path.sep}`;
+    const normTarget =
+      process.platform === 'win32' ? resolvedFile.toLowerCase() : resolvedFile;
+    return normTarget.startsWith(normBase);
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedIpcSender(
+  event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent
+): boolean {
+  const senderUrl = event.senderFrame?.url || event.sender?.getURL() || '';
+  return isTrustedRendererUrl(senderUrl);
+}
+
+const ipcMain = {
+  handle(
+    channel: string,
+    listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => any
+  ): void {
+    rawIpcMain.handle(channel, (event, ...args) => {
+      if (!isTrustedIpcSender(event)) {
+        console.warn(`[Security] Blocked untrusted IPC invoke on ${channel} from ${event.senderFrame?.url ?? 'unknown'}`);
+        throw new Error(`Untrusted IPC sender for ${channel}`);
+      }
+      return listener(event, ...args);
+    });
+  },
+  on(
+    channel: string,
+    listener: (event: Electron.IpcMainEvent, ...args: any[]) => void
+  ): void {
+    rawIpcMain.on(channel, (event, ...args) => {
+      if (!isTrustedIpcSender(event)) {
+        console.warn(`[Security] Blocked untrusted IPC message on ${channel} from ${event.senderFrame?.url ?? 'unknown'}`);
+        return;
+      }
+      listener(event, ...args);
+    });
+  }
+};
+
+app.on('web-contents-created', (_event, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (navEvent, navigationUrl) => {
+    if (!isTrustedRendererUrl(navigationUrl)) {
+      navEvent.preventDefault();
+    }
+  });
+});
 
 const DEFAULT_WIN_WIDTH = 440;
 const DEFAULT_WIN_HEIGHT = 640;
@@ -898,9 +969,14 @@ async function notifyBackendPerceptionAction(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1800);
   try {
+    const authTok = backendManager?.getAuthToken() ?? '';
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (authTok) {
+      headers['X-Kurisu-Token'] = authTok;
+    }
     const resp = await fetch('http://127.0.0.1:18765/api/perception/action', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ action }),
       signal: controller.signal
     });
@@ -1264,7 +1340,7 @@ function ensureInputWindow(): BrowserWindow {
       preload: path.resolve(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
@@ -1415,7 +1491,7 @@ function openSettingsWindow(tab: SettingsTabName = 'persona'): void {
       preload: path.resolve(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
@@ -1505,7 +1581,7 @@ function openNotebookWindow(opts?: {
       preload: path.resolve(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
@@ -1575,9 +1651,17 @@ async function callBackendJson(
   if (backendManager && state.backendStatus === 'disconnected') {
     await backendManager.ensureStarted();
   }
+  const headers: Record<string, string> = {};
+  if (body) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const authTok = backendManager?.getAuthToken() ?? '';
+  if (authTok) {
+    headers['X-Kurisu-Token'] = authTok;
+  }
   const resp = await fetch(`http://127.0.0.1:18765${endpointPath}`, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
     body: body ? JSON.stringify(body) : undefined
   });
   return await resp.json();
@@ -1673,7 +1757,7 @@ async function startInteractiveScreenshot(): Promise<void> {
       preload: path.resolve(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
@@ -1826,7 +1910,7 @@ function createMainWindow(): void {
       preload: path.resolve(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       backgroundThrottling: false
     }
   });
@@ -2811,26 +2895,18 @@ if (!hasSingleInstanceLock) {
   app.whenReady().then(() => {
   // Re-resolve OS locale now that Electron app is ready
   state.locale = resolveEffectiveLocale(state.localePreference);
-  // Explicitly grant local microphone (`media`) permission for Kurisu's own local renderer windows
-  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+  // Explicitly grant local microphone (`media`) permission ONLY for Kurisu's own trusted renderer windows
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
     if (permission === 'media') {
-      return (
-        !requestingOrigin ||
-        requestingOrigin.startsWith('file://') ||
-        requestingOrigin.startsWith('http://127.0.0.1:') ||
-        requestingOrigin.startsWith('http://localhost:')
-      );
+      const targetUrl = requestingOrigin || webContents?.getURL() || '';
+      return isTrustedRendererUrl(targetUrl);
     }
     return false;
   });
   session.defaultSession.setPermissionRequestHandler(
-    (_webContents, permission, callback, details) => {
-      const origin = details.requestingUrl ?? '';
-      const isLocalApp =
-        origin.startsWith('file://') ||
-        origin.startsWith('http://127.0.0.1:') ||
-        origin.startsWith('http://localhost:');
-      callback(permission === 'media' && isLocalApp);
+    (webContents, permission, callback, details) => {
+      const targetUrl = details.requestingUrl || webContents?.getURL() || '';
+      callback(permission === 'media' && isTrustedRendererUrl(targetUrl));
     }
   );
 
@@ -2871,6 +2947,7 @@ if (!hasSingleInstanceLock) {
         }
       }
     });
+    state.gatewayToken = backendManager.getAuthToken();
   }
 
   createMainWindow();

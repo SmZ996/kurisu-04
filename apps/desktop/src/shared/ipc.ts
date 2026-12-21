@@ -69,6 +69,8 @@ export interface DesktopStateSnapshot {
   hibernated: boolean;
   backendStatus: BackendStatus;
   lastChangeOrigin: StateChangeOrigin;
+  /** Per-session local gateway token for authenticated WS connections */
+  gatewayToken?: string;
   /** True when OS-level Win32MouseBridge owns all physical mouse DOWN/UP tracking on mainWindow */
   win32PhysicalMouseActive?: boolean;
 }

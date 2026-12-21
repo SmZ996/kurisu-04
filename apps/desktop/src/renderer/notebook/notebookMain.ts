@@ -751,9 +751,17 @@ function init(): void {
     desktop.onNotebookNavigate((opts) => handleNavigate(opts));
     void desktop.getLocaleSettings().then((v) => applyLocale(v.locale));
     desktop.onLocaleChanged((v) => applyLocale(v.locale));
+    void desktop
+      .getState()
+      .then((snap) => {
+        tasksWs.setAuthToken(snap.gatewayToken);
+      })
+      .finally(() => {
+        tasksWs.connect();
+      });
+  } else {
+    tasksWs.connect();
   }
-
-  tasksWs.connect();
   handleNavigate({
     tab:
       initialTab === 'history' || initialTab === 'tasks' || initialTab === 'artifacts'

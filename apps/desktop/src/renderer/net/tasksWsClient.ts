@@ -143,6 +143,7 @@ export interface TasksWsClientCallbacks {
 
 export class TasksWsClient {
   private readonly url: string;
+  private authToken: string;
   private readonly callbacks: TasksWsClientCallbacks;
   private ws: WebSocket | null = null;
   private connected = false;
@@ -150,9 +151,24 @@ export class TasksWsClient {
   private reconnectDelayMs = 1500;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(callbacks: TasksWsClientCallbacks, url = 'ws://127.0.0.1:18765/ws/tasks') {
+  constructor(
+    callbacks: TasksWsClientCallbacks,
+    url = 'ws://127.0.0.1:18765/ws/tasks',
+    authToken = ''
+  ) {
     this.callbacks = callbacks;
     this.url = url;
+    this.authToken = authToken.trim();
+  }
+
+  setAuthToken(token?: string): void {
+    this.authToken = (token ?? '').trim();
+  }
+
+  private buildAuthenticatedUrl(): string {
+    if (!this.authToken) return this.url;
+    const sep = this.url.includes('?') ? '&' : '?';
+    return `${this.url}${sep}token=${encodeURIComponent(this.authToken)}`;
   }
 
   connect(): void {
@@ -166,7 +182,7 @@ export class TasksWsClient {
     }
 
     try {
-      const ws = new WebSocket(this.url);
+      const ws = new WebSocket(this.buildAuthenticatedUrl());
       this.ws = ws;
 
       ws.addEventListener('open', () => {

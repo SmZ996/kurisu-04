@@ -110,6 +110,7 @@ async function bootstrap(): Promise<void> {
         backendStatus: 'disabled',
         lastChangeOrigin: 'init'
       };
+  tasksWs.setAuthToken(desktopState.gatewayToken);
 
   function presentPerformChunk(opts: {
     utteranceId: string;
@@ -158,6 +159,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const audioWs = new AudioWsClient({
+    authToken: desktopState.gatewayToken,
     onStatus: (msg) => {
       const loc: SupportedLocale = desktopState.locale || 'zh-CN';
       if (msg.state === 'listening') {
@@ -491,6 +493,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const wsClient = new KurisuWsClient({
+    authToken: desktopState.gatewayToken,
     onMessage: (msg) => handleServerMessage(msg),
     onStatusChange: (status) => {
       mockPanel.updateWsStatus(status);
@@ -690,6 +693,11 @@ async function bootstrap(): Promise<void> {
     const prevTtsMode = desktopState.ttsMode;
     const prevInputVis = desktopState.inputVisible;
     desktopState = next;
+    if (next.gatewayToken) {
+      wsClient.setAuthToken(next.gatewayToken);
+      audioWs.setAuthToken(next.gatewayToken);
+      tasksWs.setAuthToken(next.gatewayToken);
+    }
 
     if (prevInputVis !== next.inputVisible) {
       abortActiveDrag();

@@ -8,6 +8,7 @@ export type WsConnectionStatus = 'connecting' | 'connected' | 'disconnected';
 
 export interface KurisuWsClientOptions {
   url?: string;
+  authToken?: string;
   onMessage: (msg: ServerToClientMessage) => void;
   onStatusChange?: (status: WsConnectionStatus) => void;
   onOutbound?: (msg: ClientToServerMessage, delivered: boolean) => void;
@@ -22,6 +23,7 @@ const VALID_INBOUND_TYPES = new Set([
 
 export class KurisuWsClient {
   private readonly url: string;
+  private authToken: string;
   private readonly onMessage: (msg: ServerToClientMessage) => void;
   private readonly onStatusChange?: (status: WsConnectionStatus) => void;
   private readonly onOutbound?: (msg: ClientToServerMessage, delivered: boolean) => void;
@@ -34,9 +36,20 @@ export class KurisuWsClient {
 
   constructor(options: KurisuWsClientOptions) {
     this.url = options.url ?? WS_ENDPOINT_URL;
+    this.authToken = (options.authToken ?? '').trim();
     this.onMessage = options.onMessage;
     this.onStatusChange = options.onStatusChange;
     this.onOutbound = options.onOutbound;
+  }
+
+  setAuthToken(token?: string): void {
+    this.authToken = (token ?? '').trim();
+  }
+
+  private buildAuthenticatedUrl(): string {
+    if (!this.authToken) return this.url;
+    const sep = this.url.includes('?') ? '&' : '?';
+    return `${this.url}${sep}token=${encodeURIComponent(this.authToken)}`;
   }
 
   getStatus(): WsConnectionStatus {
@@ -51,7 +64,7 @@ export class KurisuWsClient {
 
     this.setStatus('connecting');
     try {
-      const ws = new WebSocket(this.url);
+      const ws = new WebSocket(this.buildAuthenticatedUrl());
       this.ws = ws;
 
       ws.addEventListener('open', () => {

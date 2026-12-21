@@ -1,4 +1,5 @@
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BackendStatus } from '../shared/ipc';
@@ -6,6 +7,7 @@ import type { BackendStatus } from '../shared/ipc';
 export interface BackendManagerOptions {
   repoRoot: string;
   healthUrl?: string;
+  authToken?: string;
   pythonCandidates?: string[];
   probeTimeoutMs?: number;
   startupTimeoutMs?: number;
@@ -65,6 +67,7 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 export class PythonBackendManager {
   private readonly coreCwd: string;
   private readonly healthUrl: string;
+  private readonly authToken: string;
   private readonly pythonCandidates: string[];
   private readonly probeTimeoutMs: number;
   private readonly startupTimeoutMs: number;
@@ -84,6 +87,9 @@ export class PythonBackendManager {
   constructor(options: BackendManagerOptions) {
     this.coreCwd = path.resolve(options.repoRoot, 'services/core');
     this.healthUrl = options.healthUrl ?? DEFAULT_HEALTH_URL;
+    this.authToken =
+      (options.authToken ?? process.env.KURISU_GATEWAY_TOKEN ?? '').trim() ||
+      crypto.randomBytes(24).toString('hex');
     this.pythonCandidates = options.pythonCandidates ?? [
       path.resolve(options.repoRoot, 'runtime/python/python.exe'),
       path.resolve(options.repoRoot, 'services/core/.venv/Scripts/python.exe'),
@@ -98,6 +104,10 @@ export class PythonBackendManager {
 
   getStatus(): BackendStatus {
     return this.status;
+  }
+
+  getAuthToken(): string {
+    return this.authToken;
   }
 
   getManagedPid(): number | null {
@@ -207,7 +217,9 @@ export class PythonBackendManager {
       env: {
         ...process.env,
         PYTHONUTF8: '1',
-        PYTHONIOENCODING: 'utf-8'
+        PYTHONIOENCODING: 'utf-8',
+        KURISU_GATEWAY_TOKEN: this.authToken,
+        ...(process.env.VITE_DEV_SERVER_URL ? { KURISU_ALLOW_DEV_ORIGIN: '1' } : {})
       },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
