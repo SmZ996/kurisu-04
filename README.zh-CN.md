@@ -53,6 +53,13 @@
 
 ---
 
+## 📦 一键免环境安装包（普通玩家推荐 · 免装 Python 与 Node.js）
+
+- **直接下载最新版安装程序**：[**`Kurisu04-Setup-v2.1.0-win64.exe`（GitHub Releases 官方下载）**](https://github.com/SmZ996/kurisu-04/releases/latest)
+- 适用于 Windows 10 / 11（64 位），已内置独立 Python 3.12 与 Electron 35 运行环境，双击安装即可在桌面唤醒红莉栖。首次启动后右键右下角托盘图标 → **「助手设置中心」** 填入大模型 API Key 即可开聊（推荐同时安装 [Ollama](https://ollama.com/) 并执行 `ollama pull bge-m3` 开启本地长期向量记忆）。
+
+---
+
 ## 快速启动（开发环境）
 
 ### 1. 环境准备

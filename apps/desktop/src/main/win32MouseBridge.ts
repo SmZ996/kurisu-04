@@ -259,6 +259,7 @@ for raw in sys.stdin:
 
 function findPythonExecutable(repoRoot: string): string | null {
   const candidates = [
+    path.resolve(repoRoot, 'runtime/python/python.exe'),
     path.resolve(repoRoot, 'services/core/.venv/Scripts/python.exe'),
     FALLBACK_PYTHON_PATH,
     'python'

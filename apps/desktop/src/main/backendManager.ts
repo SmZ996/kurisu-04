@@ -85,6 +85,7 @@ export class PythonBackendManager {
     this.coreCwd = path.resolve(options.repoRoot, 'services/core');
     this.healthUrl = options.healthUrl ?? DEFAULT_HEALTH_URL;
     this.pythonCandidates = options.pythonCandidates ?? [
+      path.resolve(options.repoRoot, 'runtime/python/python.exe'),
       path.resolve(options.repoRoot, 'services/core/.venv/Scripts/python.exe'),
       FALLBACK_PYTHON_PATH
     ];

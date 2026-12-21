@@ -54,6 +54,13 @@
 
 ---
 
+## 📦 ワンクリックインストーラー（Python / Node.js 不要・一般ユーザー推奨）
+
+- **最新リリースをダウンロード**：[**`Kurisu04-Setup-v2.1.0-win64.exe`（GitHub Releases）**](https://github.com/SmZ996/kurisu-04/releases/latest)
+- Windows 10 / 11（64-bit）対応。Python 3.12 および Electron 35 ランタイムを内蔵しており、インストール後すぐに起動できます。起動後にシステムトレイアイコンを右クリック → **「パートナー設定センター」** から LLM API キーを設定してください（ローカル長期記憶には [Ollama](https://ollama.com/) + `ollama pull bge-m3` を推奨）。
+
+---
+
 ## クイックスタート（開発環境）
 
 ### 1. 動作要件

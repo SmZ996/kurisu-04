@@ -82,9 +82,9 @@ const E2E_QUIT_FILE = process.argv
   ?.slice('--e2e-quit-file='.length);
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 
-// Resolve paths robustly from dist/main/index.js -> apps/desktop -> repo root
+// Resolve paths robustly: in packaged distribution, extraResources live directly under process.resourcesPath
 const DESKTOP_ROOT = path.resolve(__dirname, '../..');
-const REPO_ROOT = path.resolve(DESKTOP_ROOT, '../..');
+const REPO_ROOT = app.isPackaged ? process.resourcesPath : path.resolve(DESKTOP_ROOT, '../..');
 const MODEL_ASSET_ROOT = path.resolve(REPO_ROOT, 'assets/model/Kurisu04');
 
 const DEFAULT_WIN_WIDTH = 440;

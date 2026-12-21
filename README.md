@@ -54,6 +54,13 @@ Powered by a dual-process **Electron 35 + Pure WebGL2 Cubism 5.1.0** frontend an
 
 ---
 
+## 📦 One-Click Windows Installer (No Python / Node.js Required)
+
+- **Download Latest Release**: [**`Kurisu04-Setup-v2.1.0-win64.exe` (GitHub Releases)**](https://github.com/SmZ996/kurisu-04/releases/latest)
+- Self-contained Windows 10/11 (64-bit) installer with embedded Python 3.12 & Electron 35 runtimes. After launching, right-click the system tray icon → **Companion Settings** to enter your LLM API key (and optionally install [Ollama](https://ollama.com/) + `ollama pull bge-m3` for local vector long-term memory).
+
+---
+
 ## Quick Start (Development)
 
 ### 1. Prerequisites
