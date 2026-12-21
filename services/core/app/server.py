@@ -22,8 +22,13 @@ from app.mock_handlers import (
 from app.mcp import MCPManager
 from app.notebook import NotebookStore
 from app.perception import PerceptionService
-from app.prompts.kurisu import get_pomodoro_complete_ja, get_pomodoro_complete_reply
-from app.prompts.persona_store import DEFAULT_PERSONA_STORE, PersonaStore
+from app.prompts.kurisu import (
+    get_pomodoro_complete_ja,
+    get_pomodoro_complete_reply,
+    get_touch_reply_spec,
+    get_worldline_arrival_spec,
+)
+from app.prompts.persona_store import DEFAULT_PERSONA_STORE, PersonaPreset, PersonaStore
 from app.router import MultiModelRouter
 from app.stt import DisabledSTTProvider, STTManager, STTProvider
 from app.tools import (
@@ -637,6 +642,65 @@ def create_app(
         except ValueError as exc:
             return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
 
+    async def _announce_worldline_switch(preset: PersonaPreset) -> None:
+        """Broadcast non-blocking worldline arrival expression/motion + bubble + Japanese voice."""
+        try:
+            if state.perception is not None and state.perception.mode == "hibernated":
+                return
+            expr, motion, bubble_text, spoken_ja = get_worldline_arrival_spec(
+                preset,
+                locale=state.config.resolve_active_locale(),
+            )
+            # Seed Layer 0 RAM context with her arrival line so Turn #1 locks onto the new persona voice!
+            active_router.record_proactive_turn(f"[世界线切换：{preset.name}]", bubble_text)
+            if not state.connections:
+                return
+            tt = active_stt_manager.turn_taking if active_stt_manager is not None else None
+            if tt is not None and (
+                (tt.active is not None and tt.active.task is not None and not tt.active.task.done())
+                or tt.assistant_playing
+            ):
+                await tt.interrupt_active(reason="persona_switch", commit_spoken=True)
+            perf_msg = await active_router.emit_single_perform(
+                bubble_text,
+                spoken_text=spoken_ja,
+                expression=expr,
+                motion=motion,
+                utterance_id=_new_id("worldline"),
+            )
+            if not state.connections:
+                return
+            await state.broadcast(
+                AssistantStateMessage(
+                    id=_new_id("srv"),
+                    ts=round(time.time(), 3),
+                    payload=AssistantStatePayload(status="speaking"),
+                )
+            )
+            await state.broadcast(perf_msg)
+            restore_status = (
+                "companion_game"
+                if state.perception is not None and state.perception.mode == "companion_game"
+                else "idle"
+            )
+            await state.broadcast(
+                AssistantStateMessage(
+                    id=_new_id("srv"),
+                    ts=round(time.time(), 3),
+                    payload=AssistantStatePayload(status=restore_status),
+                )
+            )
+        except Exception as exc:
+            logger.warning("Worldline switch announcement skipped cleanly: %s", exc)
+
+    def _reset_short_term_persona_inertia() -> int:
+        cleared = active_router.clear_short_term_history()
+        if state.perception is not None:
+            state.perception.timeline.clear()
+            state.perception.changed_frames_since_send = 0
+            state.perception.on_user_interaction()
+        return cleared
+
     @app.get("/api/settings/persona")
     async def get_persona_settings() -> dict[str, Any]:
         return active_persona.get_view(locale=state.config.resolve_active_locale())
@@ -644,14 +708,42 @@ def create_app(
     @app.post("/api/settings/persona")
     async def update_persona_settings(body: dict[str, Any] = Body(...)) -> JSONResponse:
         try:
+            prev_id = active_persona.active_preset().id
             view = active_persona.apply_mutation(body)
-            return JSONResponse(status_code=200, content=view)
+            next_preset = active_persona.active_preset()
+            action = str(body.get("action", "save_preset") or "save_preset").strip()
+            id_changed = next_preset.id != prev_id
+            cleared = 0
+            if id_changed or action in ("save_preset", "import_preset"):
+                cleared = _reset_short_term_persona_inertia()
+            announce_raw = body.get("announce")
+            should_announce = bool(announce_raw) if announce_raw is not None else id_changed
+            if should_announce:
+                asyncio.create_task(
+                    _announce_worldline_switch(next_preset),
+                    name=f"kurisu-worldline-{next_preset.id}",
+                )
+            enriched = {
+                **view,
+                "worldline_switched": id_changed,
+                "short_term_cleared": cleared,
+            }
+            return JSONResponse(status_code=200, content=enriched)
         except ValueError as exc:
             return JSONResponse(status_code=422, content={"ok": False, "error": str(exc)})
 
     @app.post("/api/settings/persona/reset")
     async def reset_persona_settings() -> dict[str, Any]:
-        return active_persona.reset_active_or_builtin()
+        prev_id = active_persona.active_preset().id
+        view = active_persona.reset_active_or_builtin()
+        cleared = _reset_short_term_persona_inertia()
+        next_preset = active_persona.active_preset()
+        if next_preset.id != prev_id:
+            asyncio.create_task(
+                _announce_worldline_switch(next_preset),
+                name=f"kurisu-worldline-reset-{next_preset.id}",
+            )
+        return {**view, "worldline_switched": next_preset.id != prev_id, "short_term_cleared": cleared}
 
     @app.get("/api/settings/llm")
     async def get_llm_settings() -> dict[str, Any]:
@@ -1322,10 +1414,19 @@ def create_app(
                 elif isinstance(msg, UserTouchMessage):
                     if state.perception is not None:
                         state.perception.on_user_interaction()
-                    for reply_msg in build_touch_responses(
-                        msg, locale=state.config.resolve_active_locale()
-                    ):
-                        await state.send_to_client(websocket, reply_msg)
+                    t_expr, t_mot, t_text, t_ja = get_touch_reply_spec(
+                        msg.payload.area,
+                        locale=state.config.resolve_active_locale(),
+                        persona_store=active_persona,
+                    )
+                    touch_perf = await active_router.emit_single_perform(
+                        t_text,
+                        spoken_text=t_ja,
+                        expression=t_expr,
+                        motion=t_mot,
+                        utterance_id=_new_id("touch"),
+                    )
+                    await state.send_to_client(websocket, touch_perf)
                 elif isinstance(msg, UserChatMessage):
                     if state.perception is not None:
                         state.perception.on_user_interaction()

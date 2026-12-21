@@ -1,13 +1,13 @@
 🌐 **English** | [简体中文](./README.zh-CN.md) | [日本語](./README.ja.md)
 
-# Kurisu 04 · "Amadeus" Makise Kurisu AI Desktop Companion (`v2.0`)
+# Kurisu 04 · "Amadeus" Makise Kurisu AI Desktop Companion (`v2.1`)
 
 **Kurisu 04** is a Live2D AI desktop companion inspired by *Makise Kurisu (Amadeus)* from *STEINS;GATE*, built for Windows 10/11.  
 Powered by a dual-process **Electron 35 + Pure WebGL2 Cubism 5.1.0** frontend and a **Python FastAPI local orchestration gateway**, Kurisu lives directly on your desktop with a permanently non-focus-stealing transparent window (`focusable: false`), pixel-accurate click-through, authentic Japanese voice with trilingual subtitles, speaker-safe full-duplex voice barge-in, in-memory proactive screen companionship, background research & safe file tools, an experiment notebook drawer, and a lightweight MCP external tool dock.
 
 ---
 
-## Key Features (`v2.0`)
+## Key Features (`v2.1`)
 
 1. **4K Cubism 5 Live2D Companion & Zero-Focus-Stealing Interaction**
    - Pure WebGL2 pipeline driving the 4K `Kurisu04` Cubism 5 model (10 expressions, 26 motions, 30/60 FPS physics normalization, and live gaze tracking).
@@ -35,8 +35,9 @@ Powered by a dual-process **Electron 35 + Pure WebGL2 Cubism 5.1.0** frontend an
 9. **Lightweight Safe MCP External Tool Dock**
    - Zero-heavy-dependency JSON-RPC 2.0 MCP client supporting `stdio` (windowless `CREATE_NO_WINDOW`, secret env isolation, clean process-tree teardown) and `http` (Streamable HTTP).
    - **Settings Tab 5** includes one-click paste import for standard Claude Desktop / Cursor `mcpServers` JSON, live connection probe, and per-server `[F8/F9]` approval switches.
-10. **Zero-Restart Trilingual UI (`English / 简体中文 / 日本語`)**
-    - Auto-detects OS language on first launch (`zh* -> zh-CN`, `ja* -> ja`, others `-> en`), with instant hot-switching from both the System Tray (`🌐 Language / 语言 / 言語`) and Settings top bar, automatically syncing native-quality official Kurisu personas.
+10. **Zero-Restart Trilingual UI & 8-Worldline Persona Switcher (`English / 简体中文 / 日本語`)**
+    - Auto-detects OS language on first launch (`zh* -> zh-CN`, `ja* -> ja`, others `-> en`), with instant hot-switching from both the System Tray (`🌐 Language / 语言 / 言語`) and Settings top bar.
+    - Ships with **8 distinct Makise Kurisu worldline personas** (`24` trilingual presets: *Amadeus Initial Terminal*, *Amadeus Digital Ghost*, *Midnight Lab*, *LabMem 004 Akihabara Summer*, *`@channel` Lurker*, *Steins;Gate `1.048596`*, *Viktor Chondria Reviewer*, and *Alpha `0.571024`*) with one-click System Tray switching (`🎭 Worldline Persona`), anti-bleed short-term tone flush, Japanese arrival voice lines, and tailored touch/companion reactions.
 
 ---
 
@@ -108,7 +109,7 @@ Makise Kurisu/
 ├── apps/desktop/          # Electron 35 + WebGL2 Cubism 5.1.0 frontend, 5-tab settings & notebook drawer
 ├── services/core/         # Python FastAPI gateway, 5-slot router, 4-layer memory, TTS/STT, tools & MCP
 ├── shared/                # Cross-language protocol contracts (ws-protocol.schema.json & constants)
-├── config/                # settings.example.toml & 6 built-in trilingual personas (private configs gitignored)
+├── config/                # settings.example.toml & 24 built-in trilingual worldline personas (private configs gitignored)
 ├── assets/model/Kurisu04/ # Live2D Cubism 5 model assets & attribution license
 ├── README.md              # English (default)
 ├── README.zh-CN.md        # Simplified Chinese documentation

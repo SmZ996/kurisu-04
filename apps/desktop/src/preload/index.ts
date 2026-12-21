@@ -296,6 +296,14 @@ const bridge: KurisuDesktopBridge = {
   resetPersonaSettings: () =>
     ipcRenderer.invoke(IPC_CHANNELS.RESET_PERSONA_SETTINGS) as Promise<PersonaSettingsView>,
 
+  onPersonaChanged: (cb: (view: PersonaSettingsView) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, view: PersonaSettingsView) => {
+      cb(view);
+    };
+    ipcRenderer.on(IPC_CHANNELS.PERSONA_CHANGED, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.PERSONA_CHANGED, listener);
+  },
+
   getAudioSettings: () =>
     ipcRenderer.invoke(IPC_CHANNELS.GET_AUDIO_SETTINGS) as Promise<AudioSettingsView>,
 

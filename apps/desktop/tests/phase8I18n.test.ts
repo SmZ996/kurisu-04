@@ -13,6 +13,11 @@ import {
   formatArtifactKindBadge,
   formatHistorySourceChip
 } from '../src/renderer/notebook/notebookHelpers';
+import {
+  filterPresetsForTray,
+  formatShortPersonaLabel,
+  type TrayPersonaSummary
+} from '../src/shared/ipc';
 
 describe('Phase 8: Trilingual i18n dictionary & locale resolution', () => {
   it('resolves OS locale strings cleanly to zh-CN / ja / en', () => {
@@ -81,16 +86,48 @@ describe('Phase 8: Trilingual open-source README cross-links & attribution', () 
     expect(enDoc.split('\n')[0]).toContain('./README.zh-CN.md');
     expect(enDoc.split('\n')[0]).toContain('./README.ja.md');
     expect(enDoc).toContain('@linaqruf_');
-    expect(enDoc).toContain('v2.0');
+    expect(enDoc).toMatch(/v2\.[01]/u);
 
     expect(zhDoc.split('\n')[0]).toContain('./README.md');
     expect(zhDoc.split('\n')[0]).toContain('./README.ja.md');
     expect(zhDoc).toContain('@linaqruf_');
-    expect(zhDoc).toContain('v2.0');
+    expect(zhDoc).toMatch(/v2\.[01]/u);
 
     expect(jaDoc.split('\n')[0]).toContain('./README.md');
     expect(jaDoc.split('\n')[0]).toContain('./README.zh-CN.md');
     expect(jaDoc).toContain('@linaqruf_');
-    expect(jaDoc).toContain('v2.0');
+    expect(jaDoc).toMatch(/v2\.[01]/u);
+  });
+
+  it('validates 24 trilingual worldline presets and filters Tray submenu cleanly per locale', () => {
+    const rawJson = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, 'config/persona.default.json'), 'utf8')
+    ) as { active_preset_id: string; presets: TrayPersonaSummary[] };
+
+    expect(rawJson.presets.length).toBe(24);
+    const withCustom: TrayPersonaSummary[] = [
+      ...rawJson.presets,
+      { id: 'custom_my_kurisu', name: '我的私藏红莉栖', builtin: false, locale: 'zh-CN' }
+    ];
+
+    const zhTray = filterPresetsForTray(withCustom, 'zh-CN', 'kurisu_amadeus_ghost');
+    expect(zhTray.builtinForLocale.length).toBe(8);
+    expect(zhTray.builtinForLocale.map((p) => p.id)).toContain('kurisu_amadeus_default');
+    expect(zhTray.builtinForLocale.map((p) => p.id)).toContain('kurisu_amadeus_ghost');
+    expect(zhTray.builtinForLocale.map((p) => p.id)).toContain('kurisu_steins_gate');
+    expect(zhTray.customPresets.map((p) => p.id)).toEqual(['custom_my_kurisu']);
+
+    const enTray = filterPresetsForTray(withCustom, 'en', 'kurisu_steins_gate_en');
+    expect(enTray.builtinForLocale.length).toBe(8);
+    expect(enTray.builtinForLocale.every((p) => p.locale === 'en')).toBe(true);
+
+    const jaTray = filterPresetsForTray(withCustom, 'ja', 'kurisu_at_channel_ja');
+    expect(jaTray.builtinForLocale.length).toBe(8);
+    expect(jaTray.builtinForLocale.every((p) => p.locale === 'ja')).toBe(true);
+
+    expect(formatShortPersonaLabel('牧濑红莉栖 · Amadeus（电子幽灵）')).toBe('Amadeus（电子幽灵）');
+    expect(formatShortPersonaLabel('Makise Kurisu · Steins;Gate 1.048596 (Beloved)')).toBe(
+      'Steins;Gate 1.048596 …'
+    );
   });
 });

@@ -33,6 +33,8 @@ import {
   type LlmSettingsSavePayload,
   type MemoryMutatePayload,
   type PersonaSavePayload,
+  type PersonaSettingsView,
+  type TrayPersonaSummary,
   type RendererHoverReport,
   type SettingsTabName,
   type SnipCropRect,
@@ -361,14 +363,53 @@ function resolveEffectiveLocale(pref: LocalePreference): SupportedLocale {
   return pref;
 }
 
+function readInitialFactoryPersonaPresets(repoRoot: string): {
+  activePresetId: string;
+  presets: TrayPersonaSummary[];
+} {
+  const full = path.resolve(repoRoot, 'config/persona.default.json');
+  try {
+    if (fs.existsSync(full)) {
+      const parsed = JSON.parse(fs.readFileSync(full, 'utf8')) as {
+        active_preset_id?: string;
+        presets?: Array<Record<string, unknown>>;
+      };
+      const presets: TrayPersonaSummary[] = [];
+      for (const item of parsed.presets || []) {
+        if (!item || typeof item.id !== 'string' || !item.id.trim()) continue;
+        presets.push({
+          id: item.id.trim(),
+          name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.id.trim(),
+          builtin: item.builtin !== false,
+          locale: typeof item.locale === 'string' ? item.locale : 'zh-CN',
+          worldline_code: typeof item.worldline_code === 'string' ? item.worldline_code : ''
+        });
+      }
+      return {
+        activePresetId:
+          typeof parsed.active_preset_id === 'string' && parsed.active_preset_id.trim()
+            ? parsed.active_preset_id.trim()
+            : 'kurisu_amadeus_default',
+        presets
+      };
+    }
+  } catch {
+    // ignore fallback parse error
+  }
+  return { activePresetId: 'kurisu_amadeus_default', presets: [] };
+}
+
 const initialAudioConfig = readInitialAudioConfig(REPO_ROOT);
 const initialPerceptionConfig = readInitialPerceptionConfig(REPO_ROOT);
 const initialSttConfig = readInitialSttConfig(REPO_ROOT);
 const initialLocalePref = readInitialLocalePreference(REPO_ROOT);
+const initialPersonaFactory = readInitialFactoryPersonaPresets(REPO_ROOT);
 
 const state: DesktopStateSnapshot = {
   locale: resolveEffectiveLocale(initialLocalePref),
   localePreference: initialLocalePref,
+  activePresetId: initialPersonaFactory.activePresetId,
+  personaPresets: initialPersonaFactory.presets,
   fps: 60,
   lockedClickThrough: false,
   companionClickThrough: false,
@@ -429,9 +470,76 @@ function broadcastState(origin: StateChangeOrigin = 'user'): void {
 
 let lastActivePresetId = '';
 
+function applyPersonaViewToState(
+  rawView: Record<string, unknown> | PersonaSettingsView | null | undefined,
+  notifySettingsWindow = false
+): void {
+  if (!rawView || typeof rawView !== 'object') return;
+  const view = rawView as Record<string, unknown>;
+  if (view.ok === false) return;
+  if (typeof view.active_preset_id === 'string' && view.active_preset_id.trim()) {
+    lastActivePresetId = view.active_preset_id.trim();
+    state.activePresetId = lastActivePresetId;
+  }
+  if (Array.isArray(view.presets)) {
+    const summaries: TrayPersonaSummary[] = [];
+    for (const entry of view.presets) {
+      if (!entry || typeof entry !== 'object') continue;
+      const item = entry as Record<string, unknown>;
+      if (typeof item.id !== 'string' || !item.id.trim()) continue;
+      summaries.push({
+        id: item.id.trim(),
+        name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.id.trim(),
+        builtin: Boolean(item.builtin),
+        locale: typeof item.locale === 'string' ? item.locale : 'zh-CN',
+        worldline_code: typeof item.worldline_code === 'string' ? item.worldline_code : ''
+      });
+    }
+    if (summaries.length > 0) {
+      state.personaPresets = summaries;
+    }
+  }
+  trayManager?.rebuildMenu(state);
+  if (notifySettingsWindow && settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.webContents.send(IPC_CHANNELS.PERSONA_CHANGED, rawView);
+  }
+}
+
+async function syncPersonaFromBackend(notifySettingsWindow = false): Promise<void> {
+  if (IS_SMOKE_TEST) return;
+  try {
+    const res = await callBackendJson('/api/settings/persona', 'GET');
+    applyPersonaViewToState(res, notifySettingsWindow);
+  } catch {
+    // offline fallback uses initial factory presets
+  }
+}
+
+async function selectPersonaFromTray(presetId: string): Promise<void> {
+  const cleanId = String(presetId || '').trim();
+  if (!cleanId) return;
+  if (IS_SMOKE_TEST) {
+    state.activePresetId = cleanId;
+    trayManager?.rebuildMenu(state);
+    return;
+  }
+  try {
+    const res = await callBackendJson('/api/settings/persona', 'POST', {
+      action: 'select_preset',
+      preset_id: cleanId,
+      announce: true
+    });
+    applyPersonaViewToState(res, true);
+  } catch {
+    state.activePresetId = cleanId;
+    trayManager?.rebuildMenu(state);
+  }
+}
+
 function broadcastLocaleChanged(activePresetId?: string): void {
-  if (typeof activePresetId === 'string') {
-    lastActivePresetId = activePresetId;
+  if (typeof activePresetId === 'string' && activePresetId.trim()) {
+    lastActivePresetId = activePresetId.trim();
+    state.activePresetId = lastActivePresetId;
   }
   const payload: LocaleSettingsView = {
     ok: true,
@@ -480,6 +588,7 @@ async function applyLocalePreference(
       const presetId =
         typeof res.active_preset_id === 'string' ? res.active_preset_id : lastActivePresetId;
       broadcastLocaleChanged(presetId);
+      void syncPersonaFromBackend(false);
       return {
         ok: res.ok !== false,
         preference: state.localePreference,
@@ -2094,11 +2203,13 @@ function setupIpc(): void {
 
   ipcMain.handle(IPC_CHANNELS.GET_PERSONA_SETTINGS, async () => {
     try {
-      return await callBackendJson('/api/settings/persona', 'GET');
+      const res = await callBackendJson('/api/settings/persona', 'GET');
+      applyPersonaViewToState(res, false);
+      return res;
     } catch (err) {
       return {
         ok: false,
-        active_preset_id: 'kurisu_amadeus_default',
+        active_preset_id: state.activePresetId || 'kurisu_amadeus_default',
         presets: [],
         default_preset: null,
         live2d_protocol_preview: '',
@@ -2111,11 +2222,13 @@ function setupIpc(): void {
     IPC_CHANNELS.SAVE_PERSONA_SETTINGS,
     async (_event, payload: PersonaSavePayload) => {
       try {
-        return await callBackendJson('/api/settings/persona', 'POST', payload);
+        const res = await callBackendJson('/api/settings/persona', 'POST', payload);
+        applyPersonaViewToState(res, false);
+        return res;
       } catch (err) {
         return {
           ok: false,
-          active_preset_id: 'kurisu_amadeus_default',
+          active_preset_id: state.activePresetId || 'kurisu_amadeus_default',
           presets: [],
           default_preset: null,
           live2d_protocol_preview: '',
@@ -2127,11 +2240,13 @@ function setupIpc(): void {
 
   ipcMain.handle(IPC_CHANNELS.RESET_PERSONA_SETTINGS, async () => {
     try {
-      return await callBackendJson('/api/settings/persona/reset', 'POST', {});
+      const res = await callBackendJson('/api/settings/persona/reset', 'POST', {});
+      applyPersonaViewToState(res, false);
+      return res;
     } catch (err) {
       return {
         ok: false,
-        active_preset_id: 'kurisu_amadeus_default',
+        active_preset_id: state.activePresetId || 'kurisu_amadeus_default',
         presets: [],
         default_preset: null,
         live2d_protocol_preview: '',
@@ -2751,6 +2866,7 @@ if (!hasSingleInstanceLock) {
           broadcastState('server');
           if (nextStatus === 'managed' || nextStatus === 'external') {
             void syncLocaleFromBackend();
+            void syncPersonaFromBackend(false);
           }
         }
       }
@@ -2776,6 +2892,9 @@ if (!hasSingleInstanceLock) {
       },
       onOpenSettings: (tab) => {
         openSettingsWindow(tab);
+      },
+      onSelectPersonaPreset: (presetId) => {
+        void selectPersonaFromTray(presetId);
       },
       onSetLocalePreference: (pref) => {
         void applyLocalePreference(pref, true);

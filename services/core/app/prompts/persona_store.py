@@ -74,7 +74,7 @@ def get_live2d_protocol_block(locale: str = "zh-CN") -> str:
     return LIVE2D_TAG_PROTOCOL_BLOCKS.get(locale, LIVE2D_TAG_PROTOCOL_BLOCK)
 
 
-# Builtin family mapping for seamless preset synchronization on locale switch.
+# Builtin family mapping for seamless preset synchronization on locale switch (8 worldline families × 3 locales = 24 builtin presets).
 BUILTIN_PRESET_FAMILIES: tuple[dict[str, str], ...] = (
     {
         "zh-CN": "kurisu_amadeus_default",
@@ -82,11 +82,66 @@ BUILTIN_PRESET_FAMILIES: tuple[dict[str, str], ...] = (
         "ja": "kurisu_amadeus_ja",
     },
     {
+        "zh-CN": "kurisu_amadeus_ghost",
+        "en": "kurisu_amadeus_ghost_en",
+        "ja": "kurisu_amadeus_ghost_ja",
+    },
+    {
         "zh-CN": "kurisu_midnight_lab",
         "en": "kurisu_midnight_lab_en",
         "ja": "kurisu_midnight_lab_ja",
     },
+    {
+        "zh-CN": "kurisu_labmem_004",
+        "en": "kurisu_labmem_004_en",
+        "ja": "kurisu_labmem_004_ja",
+    },
+    {
+        "zh-CN": "kurisu_at_channel",
+        "en": "kurisu_at_channel_en",
+        "ja": "kurisu_at_channel_ja",
+    },
+    {
+        "zh-CN": "kurisu_steins_gate",
+        "en": "kurisu_steins_gate_en",
+        "ja": "kurisu_steins_gate_ja",
+    },
+    {
+        "zh-CN": "kurisu_victor_senpai",
+        "en": "kurisu_victor_senpai_en",
+        "ja": "kurisu_victor_senpai_ja",
+    },
+    {
+        "zh-CN": "kurisu_alpha_0571024",
+        "en": "kurisu_alpha_0571024_en",
+        "ja": "kurisu_alpha_0571024_ja",
+    },
 )
+
+BUILTIN_FAMILY_KEY_BY_ID: dict[str, str] = {}
+for _fam_key, _fam_map in zip(
+    (
+        "amadeus_init",
+        "amadeus_ghost",
+        "midnight_lab",
+        "labmem_004",
+        "at_channel",
+        "steins_gate",
+        "victor_senpai",
+        "alpha_0571024",
+    ),
+    BUILTIN_PRESET_FAMILIES,
+    strict=True,
+):
+    for _pid in _fam_map.values():
+        BUILTIN_FAMILY_KEY_BY_ID[_pid] = _fam_key
+
+
+def resolve_persona_family_key(preset_id: str | None) -> str | None:
+    """Return canonical worldline family key (`amadeus_init`, `amadeus_ghost`, etc.) or `None` if custom."""
+    if not preset_id:
+        return None
+    return BUILTIN_FAMILY_KEY_BY_ID.get(preset_id.strip())
 
 
 def resolve_builtin_sibling(current_id: str, target_locale: str) -> str | None:
@@ -106,6 +161,7 @@ class PersonaPreset:
     name: str
     builtin: bool = False
     locale: str = "zh-CN"
+    worldline_code: str = ""
     character_name: str = "牧濑红莉栖"
     user_address: str = "你"
     identity_setting: str = ""
@@ -122,21 +178,40 @@ class PersonaPreset:
     upstream_error_reply: str = (
         "刚才上游线路好像全抽风了，请求没能通回来。过会儿再试一次，或者顺手检查下网络和密钥？"
     )
+    greeting_text: str = ""
+    greeting_ja: str = ""
+    greeting_expression: str = "calm"
+    greeting_motion: str = "nod"
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], *, fallback: PersonaPreset | None = None) -> PersonaPreset:
         base = asdict(fallback) if fallback is not None else asdict(cls(id="custom", name="自定义人设"))
+        is_builtin = bool(data.get("builtin", base.get("builtin", False)))
         merged: dict[str, Any] = {}
+        new_worldline_fields = {
+            "worldline_code",
+            "greeting_text",
+            "greeting_ja",
+            "greeting_expression",
+            "greeting_motion",
+        }
         for k, default_val in base.items():
             if k == "builtin":
-                merged[k] = bool(data.get("builtin", default_val))
+                merged[k] = is_builtin
             else:
                 raw_val = data.get(k, default_val)
-                merged[k] = str(raw_val).strip() if raw_val is not None else str(default_val)
+                s_val = str(raw_val).strip() if raw_val is not None else str(default_val)
+                if is_builtin and k in new_worldline_fields and not s_val and default_val:
+                    s_val = str(default_val)
+                merged[k] = s_val
         if not merged["id"]:
             merged["id"] = "custom_persona"
         if not merged["name"]:
             merged["name"] = merged["character_name"] or "自定义人设"
+        if merged["greeting_expression"] not in EXPRESSIONS:
+            merged["greeting_expression"] = "calm"
+        if merged["greeting_motion"] not in MOTIONS:
+            merged["greeting_motion"] = "nod"
         return cls(**merged)
 
     def to_dict(self) -> dict[str, Any]:
@@ -225,6 +300,17 @@ class PersonaStore:
                     pid = str(item["id"]).strip()
                     is_builtin = pid in factory_map
                     base_preset = factory_map.get(pid)
+                    # Smoothly upgrade untouched v2.0.0 auto-dumped Amadeus presets to the new dual-Amadeus factory spec,
+                    # while preserving any user-edited custom text!
+                    if is_builtin and base_preset is not None:
+                        old_name = str(item.get("name", "") or "").strip()
+                        if old_name in (
+                            "牧濑红莉栖 · Amadeus（官方精调）",
+                            "Makise Kurisu · Amadeus (Official)",
+                            "牧瀬紅莉栖・Amadeus（公式）",
+                        ) and not str(item.get("worldline_code", "") or "").strip():
+                            merged_map[pid] = copy.deepcopy(base_preset)
+                            continue
                     merged_map[pid] = PersonaPreset.from_dict(
                         {**item, "builtin": is_builtin},
                         fallback=base_preset,

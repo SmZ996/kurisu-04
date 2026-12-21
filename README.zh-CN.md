@@ -1,13 +1,13 @@
 🌐 [English](./README.md) | **简体中文** | [日本語](./README.ja.md)
 
-# Kurisu 04 · “Amadeus” 牧濑红莉栖 AI 桌面伴侣 (`v2.0`)
+# Kurisu 04 · “Amadeus” 牧濑红莉栖 AI 桌面伴侣 (`v2.1`)
 
 **Kurisu 04** 是一款运行在 Windows 10/11 桌面上的《命运石之门（STEINS;GATE）》牧濑红莉栖（Amadeus）Live2D 智能桌面伴侣。  
 采用 **Electron 35 + 纯 WebGL2 Cubism 5.1.0** 前端与 **Python FastAPI 本地协同网关** 双进程架构：主窗口全程**永不抢占系统焦点（`focusable: false`）**、透明像素级穿透，集四层本地向量记忆、恒定牧濑红莉栖日语原声三语字幕与实时口型、Chromium AEC3 外放抗干扰全双工语音打断、零落盘主动看屏陪伴与全屏游戏陪玩、异步联网/文档速读与 `[F8/F9]` 安全审批、Amadeus 实验笔记毛玻璃抽屉、轻量安全 MCP 外部工具扩展坞及全局三语热切换于一体。
 
 ---
 
-## 核心特性（`v2.0`）
+## 核心特性（`v2.1`）
 
 1. **4K Cubism 5 Live2D 桌面常驻 & 零抢焦点交互**
    - 纯 WebGL2 直驱 `Kurisu04` 4K 模型（10 种表情 + 26 组动作 + 30/60fps 物理归一化修正 + 动态眼神跟随）。
@@ -34,8 +34,9 @@
 9. **轻量安全 MCP 外部工具扩展坞**
    - 零重依赖标准 JSON-RPC 2.0 客户端，支持 `stdio`（Windows 无黑窗、宿主密钥隔离、退出整树清理）与 `http`（Streamable HTTP）。
    - 设置中心 **Tab 5** 支持粘贴 Claude Desktop / Cursor 标准 `mcpServers` JSON 一键导入、实时握手探活与单服务 `[F8/F9]` 安全审批开关。
-10. **全界面零重启三语热切换（`简体中文 / English / 日本語`）**
-    - 首次运行自动识别系统语言，系统托盘（`🌐 Language / 语言 / 言語`）与设置中心顶栏双入口一键热切，实时刷新五窗口与托盘并自动联动切换 6 套官方母语级红莉栖人设预设。
+10. **全界面零重启三语热切换 & 八重世界线人设一键秒切（`简体中文 / English / 日本語`）**
+    - 首次运行自动识别系统语言，系统托盘（`🌐 Language / 语言 / 言語`）与设置中心顶栏双入口一键热切。
+    - 内置 **8 套牧濑红莉栖世界线人设**（共 `24` 套三语母语级预设：`Amadeus 初始终端`、`Amadeus 电子幽灵`、`深夜实验室`、`LabMem 004 秋叶原盛夏真身`、`@channel 栗悟饭与龟波功`、`Steins;Gate 1.048596 恋人线`、`维克多研究室魔鬼审稿学姐`、`α 0.571024 时间跳跃前夜`），支持系统托盘 `🎭 世界线人设` 一键秒切、防串味短期语风清空、专属日语登场演出与差异化摸头/陪玩/休眠反应。
 
 ---
 
@@ -107,7 +108,7 @@ Makise Kurisu/
 ├── apps/desktop/          # Electron 35 + WebGL2 Cubism 5.1.0 前端、五标签设置中心与实验笔记抽屉
 ├── services/core/         # Python FastAPI 网关、5 槽位路由、四层记忆、TTS/STT、工具与 MCP 扩展坞
 ├── shared/                # 跨语言权威契约 (ws-protocol.schema.json & protocol_constants.json)
-├── config/                # settings.example.toml 与 6 套三语官方人设预设（私有配置严格 gitignore）
+├── config/                # settings.example.toml 与 24 套三语八重世界线人设预设（私有配置严格 gitignore）
 ├── assets/model/Kurisu04/ # Live2D Cubism 5 模型资产与授权声明
 ├── README.md              # English（国际默认主页）
 ├── README.zh-CN.md        # 简体中文文档（本文件）

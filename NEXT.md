@@ -9,7 +9,7 @@
 
 ## 1. 当前全局状态
 
-- **当前所处阶段**：**🎉 `Kurisu 04 v2.0.0` 全阶段圆满收官封板（`Phase 0 ~ Phase 8` 共 24 张工单全部 `done` & `driver-accepted`）！全栈中/英/日三语零重启热切、恒定日语原声口型同步、外放抗干扰全双工语音、零落盘看屏游戏陪玩、异步速读与 `[F8/F9]` 安全护栏、`Ctrl+Alt+N` 实验笔记抽屉及轻量安全 MCP 扩展坞全部就绪！**
+- **当前所处阶段**：**🎉 `Kurisu 04 v2.1.0` 全阶段圆满收官封板（`Phase 0 ~ Phase 9` 共 25 张工单全部 `done` & `driver-accepted`）！全栈中/英/日三语零重启热切、八重世界线人设矩阵 (`8×3=24`) 与托盘防串味秒切系统、恒定日语原声口型同步、外放抗干扰全双工语音、零落盘看屏游戏陪玩、异步速读与 `[F8/F9]` 安全护栏、`Ctrl+Alt+N` 实验笔记抽屉及轻量安全 MCP 扩展坞全部就绪！**
 - **协作分工体系**：
   - **碳基米（`Gemini 4 Carbon`）**：项目主管、全局统筹、契约/代码审核与阶段验收把关人；
   - **氖基米（`Gemini 4 Neon`）**：桌面前端与 Live2D 渲染主力（`apps/desktop/**`）；
@@ -52,10 +52,17 @@
 | `WP-7.2` | Phase 7 (`v2.0`) | 「Amadeus 实验笔记与对话历史」独立毛玻璃侧边抽屉 (`Ctrl+Alt+N`) + Tab 5 MCP 扩展坞可视化管理与 `mcpServers` JSON 一键导入 | **氖基米 (Neon)** + 碳基米收口 | **碳基米 + 驾驶员** | **与氦基米 `WP-7.1` 并行** | `done` | 氖基米交付独立 `notebookWindow`（零 `innerHTML` 纯 DOM 安全 Markdown 渲染、头顶徽标点击直跳详情）与 Tab 5 `mcpPanel.ts`（支持 Claude/Cursor `mcpServers` JSON 一键粘贴导入）；碳基米缝合 5 处前后端 REST JSON 契约差异并升级双行问答回合历史卡片；`vitest (49/49) / smoke / Node+Python+MCP E2E` 全绿；驾驶员确认完工 |
 | `WP-8.1` | Phase 8 (`v2.0`) | 后端三语大脑 (`zh-CN / en / ja`) + 6 套母语级人设库 + 恒定日语原声三语字幕管线 + 三语工具唤醒与外放日语防回声 | **氦基米 (Helium)** + 碳基米终核 | **碳基米 + 驾驶员** | **与氖基米 `WP-8.2` 严格物理隔离并行** | `done` | Win32 `GetUserDefaultLocaleName` 自动识别、`/api/settings/locale`、6 套中/英/日母语级官方人设联动（保护自建预设）、`en` 双轨 `[ja:...]` + 漏标自动补译日语、`ja` 零双轨损耗单轨 + 惯性标签防空泡回填、三语工具意图与 `EchoGuard` 日语原声双登记全部就位；`pytest` **`120 passed`**；**驾驶员验收通过（`driver-accepted`）** |
 | `WP-8.2` | Phase 8 (`v2.0`) | 前端五窗口 + 托盘零重启三语热切换 (`zh-CN / en / ja`) + 系统语言自动识别 + 国际开源三语 `README` (`EN / ZH / JA`) | **氖基米 (Neon)** + 碳基米终核 | **碳基米 + 驾驶员** | **与氦基米 `WP-8.1` 严格物理隔离并行** | `done` | 编译期强类型三语字典 `i18n.ts`、系统托盘 + 设置顶栏双入口零重启热切、5 窗口全量本地化，以及默认英文 `README.md` + `README.zh-CN.md` + `README.ja.md` 顶部互跳与 `@linaqruf_` 署名核验通过；`vitest (54/54) / smoke / Node+Python E2E` 全绿；**驾驶员验收通过（`driver-accepted`）** |
+| `WP-9.1` | Phase 9 (`v2.1` 演进) | 双轨 TTS 连续标点防复读修复 + 八重克里斯蒂娜三语世界线人设库 (`8×3=24`) + 防串味登场广播与托盘一键秒切系统 | **碳基米 (Carbon)** | **碳基米 + 驾驶员** | 全栈闭环 | `done` | 根治 `哈……？！` 双标点与单标签多子句导致的日语 TTS 二次补译复读；交付双生 `Amadeus`（初始终端 vs 电子幽灵）+ `深夜实验室 / LabMem 004 / @channel 栗悟饭 / Steins;Gate 1.048596 / 魔鬼审稿学姐 / α 0.571024` 共 24 套三语预设、切线自动清短期语风缓存 + 日语登场语音广播 + 专属戳头/陪玩/休眠台词 + 托盘 `🎭 世界线人设` 秒切子菜单；`pytest 124 passed`、`Vitest 55 passed`、`smoke` 与跨栈真进程 `WORLDLINE_FULLSTACK_E2E_OK` 全绿；**驾驶员桌面真机试玩验收通过（`driver-accepted`）** |
 
 ---
 
 ## 3. 最近一次会话交接摘要
+
+- **`Kurisu 04 v2.1.0` 正式封板与 GitHub 推送（2026-12-21 · 驾驶员真机终验 `driver-accepted` + 碳基米 `Gemini 4 Carbon` 封板）**：
+  1. **双轨日语 TTS 连续标点与多子句防复读加固**（[`tag_parser.py`](./services/core/app/router/tag_parser.py)、[`orchestrator.py`](./services/core/app/router/orchestrator.py)）：对称吸收连续句末标点与右引号（`？！`、`！？`、`！”` 等）、拦截跨包纯标点分块消耗 `_pending_spoken`、支持单 `[ja:...]` 多子句自动聚合超短感叹词与新标签边界尾巴归并，并在 `orchestrator.py` 增设超长显式 `[ja:...]` 后续漏标补译重合度去重锁。
+  2. **八重克里斯蒂娜三语人设矩阵（`8 世界线 × 3 语言 = 24` 套内置精调预设）**（[`persona.default.json`](./config/persona.default.json)、[`persona_store.py`](./services/core/app/prompts/persona_store.py)、[`kurisu.py`](./services/core/app/prompts/kurisu.py)）：交付双生 `Amadeus`（`0.337187 初始终端` 纯粹清醒 AI 助手 vs `0.337199 电子幽灵` 萌生自我与本尊暗暗较劲）、`1.048728 深夜实验室`、`1.130205 LabMem 004 秋叶原盛夏真身`、`1.130426 栗悟饭与龟波功 @channel 潜伏网瘾少女`、`1.048596 Steins;Gate 恋人线`、`0.456903 维克多研究室魔鬼审稿学姐`、`0.571024 α 世界线时间跳跃前夜`；全部支持中/英/日切换家族自动联动、旧版未改原厂快照平滑升级，以及各世界线专属戳头/戳鼻/陪玩/休眠/唤醒三语气泡 + 日语原声台词。
+  3. **防串味世界线跳越与系统托盘一键秒切**（[`server.py`](./services/core/app/server.py)、[`tray.ts`](./apps/desktop/src/main/tray.ts)、[`index.ts`](./apps/desktop/src/main/index.ts)、[`settingsMain.ts`](./apps/desktop/src/renderer/settings/settingsMain.ts)、[`ipc.ts`](./apps/desktop/src/shared/ipc.ts)、[`i18n.ts`](./apps/desktop/src/shared/i18n.ts)）：切人设瞬间自动清空 `MultiModelRouter._history` 最近 8 轮短期语风惯性（100% 保留 `bge-m3` 长期记忆库不丢），用新世界线登场台词锚定首轮语气并异步广播专属表情动作与日语原声气泡；系统托盘右键新增 **`🎭 世界线人设 ▸`** 单选子菜单并与设置中心 Tab 1 按语言分组下拉框双向实时同步。
+  4. **`v2.1.0` 稳态自动化回归基线**：后端 `pytest` **`124 passed, 1 warning in 4.53s`**；前端 `npm run typecheck` 0 错、`npm run build` 更新 `dist/`、Vitest **`13 files / 55 tests passed`**、`npm run smoke`（Cubism 5.1.0 WebGL2）通过；独立随机端口跨栈联调 `WORLDLINE_FULLSTACK_E2E_OK` 全绿；驾驶员桌面真机测试确认通过，正式封装推送 `v2.1.0`。
 
 - **`Kurisu 04 v2.0.0` 国际正式版终验封板与 GitHub 推送（2026-12-21 · 驾驶员终验 `driver-accepted` + 碳基米 `Gemini 4 Carbon` 封板）**：
   - 驾驶员确认 `Phase 7`（`Ctrl+Alt+N` Amadeus 实验笔记毛玻璃抽屉 + 轻量安全 MCP 客户端扩展坞）与 `Phase 8`（全栈中/英/日三语零重启热切 + 恒定日语原声三语字幕管线 + 国际开源三语 `README`）全部验收通过，授权封装推送 `v2.0.0` 并刷新跨窗口接班文档 [`CARBON_HANDOFF.md`](./CARBON_HANDOFF.md)。

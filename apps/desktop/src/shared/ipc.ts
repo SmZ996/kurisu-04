@@ -36,9 +36,19 @@ export type SttMode = 'auto' | 'ptt';
 export type SttProviderName = 'bailian' | 'soniox' | 'local_offline' | 'disabled';
 export type SttQuickMode = 'off' | 'auto' | 'ptt';
 
+export interface TrayPersonaSummary {
+  id: string;
+  name: string;
+  builtin: boolean;
+  locale?: string;
+  worldline_code?: string;
+}
+
 export interface DesktopStateSnapshot {
   locale: SupportedLocale;
   localePreference: LocalePreference;
+  activePresetId?: string;
+  personaPresets?: TrayPersonaSummary[];
   fps: FpsOption;
   lockedClickThrough: boolean;
   companionClickThrough: boolean;
@@ -859,6 +869,8 @@ export interface PersonaPreset {
   id: string;
   name: string;
   builtin: boolean;
+  locale?: string;
+  worldline_code?: string;
   character_name: string;
   user_address: string;
   identity_setting: string;
@@ -871,6 +883,10 @@ export interface PersonaPreset {
   confirm_prompt_template: string;
   missing_key_reply: string;
   upstream_error_reply: string;
+  greeting_text?: string;
+  greeting_ja?: string;
+  greeting_expression?: string;
+  greeting_motion?: string;
 }
 
 export interface PersonaSettingsView {
@@ -880,12 +896,49 @@ export interface PersonaSettingsView {
   presets: PersonaPreset[];
   default_preset: PersonaPreset;
   live2d_protocol_preview: string;
+  worldline_switched?: boolean;
+  short_term_cleared?: number;
 }
 
 export interface PersonaSavePayload {
   action: 'save_preset' | 'select_preset' | 'delete_preset' | 'import_preset';
   preset_id?: string;
   preset?: Partial<PersonaPreset>;
+  announce?: boolean;
+}
+
+export function filterPresetsForTray(
+  presets: readonly TrayPersonaSummary[] | undefined,
+  locale: SupportedLocale,
+  activePresetId?: string
+): { builtinForLocale: TrayPersonaSummary[]; customPresets: TrayPersonaSummary[] } {
+  const list = Array.isArray(presets) ? presets : [];
+  const builtinForLocale: TrayPersonaSummary[] = [];
+  const customPresets: TrayPersonaSummary[] = [];
+  for (const p of list) {
+    if (!p || !p.id) continue;
+    if (p.builtin) {
+      const pLoc = p.locale || 'zh-CN';
+      if (pLoc === locale || p.id === activePresetId) {
+        builtinForLocale.push(p);
+      }
+    } else {
+      customPresets.push(p);
+    }
+  }
+  return { builtinForLocale, customPresets };
+}
+
+export function formatShortPersonaLabel(name: string | undefined): string {
+  const raw = String(name || '').trim();
+  if (!raw) return 'Amadeus';
+  const stripped = raw
+    .replace(/^牧濑红莉栖\s*[·・]\s*/u, '')
+    .replace(/^牧瀬紅莉栖\s*[·・]\s*/u, '')
+    .replace(/^Makise Kurisu\s*[·・]\s*/iu, '')
+    .trim();
+  const base = stripped || raw;
+  return base.length > 22 ? `${base.slice(0, 21)}…` : base;
 }
 
 export interface KurisuDesktopBridge {
@@ -984,6 +1037,7 @@ export interface KurisuDesktopBridge {
   getPersonaSettings: () => Promise<PersonaSettingsView>;
   savePersonaSettings: (payload: PersonaSavePayload) => Promise<PersonaSettingsView>;
   resetPersonaSettings: () => Promise<PersonaSettingsView>;
+  onPersonaChanged?: (cb: (view: PersonaSettingsView) => void) => () => void;
   /** Fetch, save, or live-test visual TTS & STT player settings via local core backend */
   getAudioSettings: () => Promise<AudioSettingsView>;
   saveAudioSettings: (payload: AudioSettingsSavePayload) => Promise<AudioSettingsView>;
@@ -1100,6 +1154,7 @@ export const IPC_CHANNELS = {
   GET_PERSONA_SETTINGS: 'kurisu:get-persona-settings',
   SAVE_PERSONA_SETTINGS: 'kurisu:save-persona-settings',
   RESET_PERSONA_SETTINGS: 'kurisu:reset-persona-settings',
+  PERSONA_CHANGED: 'kurisu:persona-changed',
   GET_AUDIO_SETTINGS: 'kurisu:get-audio-settings',
   SAVE_AUDIO_SETTINGS: 'kurisu:save-audio-settings',
   TEST_AUDIO_SETTINGS: 'kurisu:test-audio-settings',

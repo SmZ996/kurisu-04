@@ -1,23 +1,23 @@
-# CARBON_HANDOFF · Kurisu 04 (`v2.0.0`) 项目全貌与跨窗口无缝交接手册
+# CARBON_HANDOFF · Kurisu 04 (`v2.1.0`) 项目全貌与跨窗口无缝交接手册
 
 > **给新窗口接手的 AI（项目主管 碳基米 `Gemini 4 Carbon` 或后续维护者）**：
 > 1. **开工必读顺序**：先读 [`NEXT.md`](./NEXT.md)（**唯一工单进度表**，严守 A0 规则，严禁另建平行进度表）→ 再读本文件 `CARBON_HANDOFF.md` → 涉及深层协议或历史工单细节时按需查 [`DESIGN.md`](./DESIGN.md) 与 [`BLUEPRINT.md`](./BLUEPRINT.md)。
 > 2. **仓库与路径速查**：
 >    - 本地工作区根目录：`e:\Makise Kurisu`（桌面快捷启动器：`C:\Users\ADMIN\Desktop\Kurisu 04 · 红莉栖.lnk`）
->    - 远端 GitHub 仓库：`https://github.com/SmZ996/kurisu-04`（分支 `main`，已发布标签 `v1.0.0`、`v2.0.0`；Live2D 模型源致谢 `@linaqruf_ × Astra`，严格非商用）
+>    - 远端 GitHub 仓库：`https://github.com/SmZ996/kurisu-04`（分支 `main`，已发布标签 `v1.0.0`、`v2.0.0`、`v2.1.0`；Live2D 模型源致谢 `@linaqruf_ × Astra`，严格非商用）
 >    - 桌面前端（Electron 35 + WebGL2 Cubism 5.1.0）：`e:\Makise Kurisu\apps\desktop`
 >    - 核心后端（Python 3.14 FastAPI 网关）：`e:\Makise Kurisu\services\core`（虚拟环境：`e:\Makise Kurisu\services\core\.venv\Scripts\python.exe`）
 >    - 跨语言权威契约：`e:\Makise Kurisu\shared`（`ws-protocol.schema.json` & `protocol_constants.json`）
->    - 配置目录：`e:\Makise Kurisu\config`（开源模板 `settings.example.toml` & 6 套三语官方人设 `persona.default.json`；用户私有 `settings.toml` 与 `persona.custom.json` 严格 `.gitignore`）
+>    - 配置目录：`e:\Makise Kurisu\config`（开源模板 `settings.example.toml` & 8 世界线×3 语共 24 套官方人设 `persona.default.json`；用户私有 `settings.toml` 与 `persona.custom.json` 严格 `.gitignore`）
 
 ---
 
-## 1. 项目一句话概况与当前里程碑（`v2.0.0` 已圆满封板）
+## 1. 项目一句话概况与当前里程碑（`v2.1.0` 已圆满封板）
 
 **Kurisu 04** 是一款面向全球中文、英语、日语玩家的《命运石之门（STEINS;GATE）》牧濑红莉栖（Amadeus）4K Live2D 智能桌面伴侣。  
-截至 **`v2.0.0`**，`Phase 0 ~ Phase 8` 共 **24 张工单已 100% 验收封板（`done` & `driver-accepted`）**，稳态自动化基线为：
-- **Python 后端**：`pytest` **`120 passed`**（契约、5 槽位路由、4 层向量记忆、双轨 TTS、全双工抗回声 STT、内存看屏、异步工具、`stdio/http` MCP、三语国际化）
-- **Electron 前端**：`npm run typecheck` **0 错**、`npm run build`（`index / input / snip / settings / notebook` 5 页入口）、`Vitest` **`13 files / 54 tests passed`**、`npm run smoke`（Cubism 5.1.0 WebGL2 4K 渲染冒烟）全绿。
+截至 **`v2.1.0`**，`Phase 0 ~ Phase 9` 共 **25 张工单已 100% 验收封板（`done` & `driver-accepted`）**，稳态自动化基线为：
+- **Python 后端**：`pytest` **`124 passed`**（契约、5 槽位路由、4 层向量记忆、双轨抗复读 TTS、全双工抗回声 STT、内存看屏、异步工具、`stdio/http` MCP、三语国际化与 8 世界线防串味切换系统）
+- **Electron 前端**：`npm run typecheck` **0 错**、`npm run build`（`index / input / snip / settings / notebook` 5 页入口）、`Vitest` **`13 files / 55 tests passed`**、`npm run smoke`（Cubism 5.1.0 WebGL2 4K 渲染冒烟）全绿。
 
 ---
 
@@ -31,7 +31,7 @@
 
 ---
 
-## 3. `v2.0.0` 核心架构与防回退技术基线（改代码前必看）
+## 3. `v2.1.0` 核心架构与防回退技术基线（改代码前必看）
 
 1. **无焦点透明主窗 + `Win32MouseBridge` + 零白条清零**（[`win32MouseBridge.ts`](./apps/desktop/src/main/win32MouseBridge.ts)、[`src/main/index.ts`](./apps/desktop/src/main/index.ts)）：
    - `mainWindow` 永久锁定 `focusable: false`（`WS_EX_NOACTIVATE`），严禁调用 `setResizable(true)` 或 `setOpacity()`（会触发 Win11 顶部 30px 灰白旧标题栏）。

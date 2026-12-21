@@ -308,7 +308,7 @@ class PerceptionService:
         )
         perf = await self._build_perform(
             reply_text,
-            spoken_text=get_companion_accept_ja(),
+            spoken_text=get_companion_accept_ja(self._persona_store()),
             expression="pleased",
             motion="nod",
         )
@@ -363,7 +363,7 @@ class PerceptionService:
         )
         perf = await self._build_perform(
             reply_text,
-            spoken_text=get_hibernate_goodbye_ja(),
+            spoken_text=get_hibernate_goodbye_ja(self._persona_store()),
             expression="soft",
             motion="hello",
         )
@@ -588,7 +588,7 @@ class PerceptionService:
                 await self._emit(
                     await self._build_perform(
                         welcome,
-                        spoken_text=get_welcome_back_ja(),
+                        spoken_text=get_welcome_back_ja(self._persona_store()),
                         expression="pleased",
                         motion="hello",
                     )
@@ -831,7 +831,7 @@ class PerceptionService:
             await self._emit(
                 await self._build_perform(
                     text,
-                    spoken_text=get_welcome_back_ja(),
+                    spoken_text=get_welcome_back_ja(self._persona_store()),
                     expression="pleased",
                     motion="hello",
                 )

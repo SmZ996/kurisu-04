@@ -280,6 +280,8 @@ function collectCurrentPersonaFields(overrideId?: string, overrideName?: string)
   return {
     id: overrideId !== undefined ? overrideId : currentPresetId,
     name: overrideName || existing?.name || pCharacterName.value.trim() || '牧濑红莉栖自定义人设',
+    locale: existing?.locale || currentLocale,
+    worldline_code: overrideId === '' ? '' : existing?.worldline_code || '',
     character_name: pCharacterName.value.trim() || '牧濑红莉栖',
     user_address: pUserAddress.value.trim() || '你',
     identity_setting: pIdentity.value.trim(),
@@ -291,8 +293,20 @@ function collectCurrentPersonaFields(overrideId?: string, overrideName?: string)
     scene_game_companion: pSceneGame.value.trim(),
     confirm_prompt_template: pConfirmTmpl.value.trim(),
     upstream_error_reply: pErrorReply.value.trim(),
-    missing_key_reply: pMissingKey.value.trim()
+    missing_key_reply: pMissingKey.value.trim(),
+    greeting_text: overrideId === '' ? '' : existing?.greeting_text || '',
+    greeting_ja: overrideId === '' ? '' : existing?.greeting_ja || '',
+    greeting_expression: existing?.greeting_expression || 'calm',
+    greeting_motion: existing?.greeting_motion || 'nod'
   };
+}
+
+function formatPresetOptionText(p: PersonaPreset): string {
+  const wlPrefix = p.worldline_code ? `[${p.worldline_code}] ` : '';
+  if (!p.builtin) {
+    return `${wlPrefix}${p.name}（${t(currentLocale, 'tray.persona.customTag')}）`;
+  }
+  return `${wlPrefix}${p.name}`;
 }
 
 function renderPersonaView(view: PersonaSettingsView): void {
@@ -303,12 +317,34 @@ function renderPersonaView(view: PersonaSettingsView): void {
   loadedPresets = view.presets;
   pProtocolPreview.textContent = view.live2d_protocol_preview;
 
-  personaPresetSelect.innerHTML = '';
+  personaPresetSelect.textContent = '';
+  const primaryList: PersonaPreset[] = [];
+  const otherLocaleList: PersonaPreset[] = [];
   for (const p of loadedPresets) {
+    if (!p.builtin || (p.locale || 'zh-CN') === currentLocale) {
+      primaryList.push(p);
+    } else {
+      otherLocaleList.push(p);
+    }
+  }
+
+  for (const p of primaryList) {
     const opt = document.createElement('option');
     opt.value = p.id;
-    opt.textContent = p.builtin ? `${p.name}` : `${p.name}（自定义）`;
+    opt.textContent = formatPresetOptionText(p);
     personaPresetSelect.appendChild(opt);
+  }
+
+  if (otherLocaleList.length > 0) {
+    const group = document.createElement('optgroup');
+    group.label = t(currentLocale, 'settings.persona.otherLocalesGroup');
+    for (const p of otherLocaleList) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = formatPresetOptionText(p);
+      group.appendChild(opt);
+    }
+    personaPresetSelect.appendChild(group);
   }
 
   const active =
@@ -1096,6 +1132,12 @@ async function init(): Promise<void> {
   desktop.onLocaleChanged((locView) => {
     applyLocaleView(locView.locale, locView.preference);
     void desktop.getPersonaSettings().then((pv) => renderPersonaView(pv));
+  });
+
+  desktop.onPersonaChanged?.((pv) => {
+    if (pv && pv.ok) {
+      renderPersonaView(pv);
+    }
   });
 
   if (localeSelect) {

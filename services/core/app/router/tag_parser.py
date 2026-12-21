@@ -11,6 +11,7 @@ Guarantees:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from app.protocol import EXPRESSIONS, MOTIONS
@@ -25,7 +26,63 @@ _SENTENCE_DELIMITERS = frozenset("。！？!?；;\n")
 _CLAUSE_DELIMITERS = frozenset("，,、")
 _OPEN_PARENS = frozenset("（(【")
 _CLOSE_PARENS = frozenset("）)】")
-_SPOKEN_CLOSERS = frozenset("」』）)\"'")
+_SPOKEN_CLOSERS = frozenset("」』）)】\"'”’")
+
+_STAGE_DIRECTION_RE = re.compile(
+    r"(?:（[^（）]{1,24}）|\([^()\n]{1,24}\)|【[^【】]{1,24}】)"
+)
+
+
+def speakable_unit_count(raw_text: str) -> int:
+    """Count approximate spoken syllable/character units after stripping stage directions.
+
+    - Each CJK ideograph or Japanese kana character counts as 1 unit.
+    - Each contiguous ASCII alphanumeric word (including contractions like `don't`) counts as 2 units.
+    - Pure punctuation, symbols, whitespace, or stage-direction parentheticals count as 0.
+    """
+    cleaned = _STAGE_DIRECTION_RE.sub("", raw_text or "").strip()
+    if not cleaned:
+        return 0
+    units = 0
+    in_ascii_word = False
+    for ch in cleaned:
+        if ch.isascii() and ch.isalnum():
+            if not in_ascii_word:
+                units += 2
+                in_ascii_word = True
+        elif in_ascii_word and ch in ("'", "’"):
+            continue
+        else:
+            in_ascii_word = False
+            if ch.isalnum():
+                units += 1
+    return units
+
+
+def _should_hold_for_single_ja_continuation(
+    chunk_text: str,
+    pending_spoken: list[str],
+    soft_max_chars: int,
+) -> bool:
+    """Return True when one unsplit multi-clause `[ja:...]` clearly covers beyond `chunk_text`.
+
+    Prevents `[ja:はあ……、見せたことないなんて当たり前でしょ、バカ！]哈……？！没给你看过不是理所当然的吗，笨蛋！`
+    from spending the entire 22-char Japanese voice line on the 1-char `"哈……？！"` interjection and
+    leaving the main Chinese clause without `spoken_text` (which would trigger duplicate fallback TTS).
+    """
+    if len(pending_spoken) != 1 or len(chunk_text) >= soft_max_chars:
+        return False
+    sub_units = speakable_unit_count(chunk_text)
+    if sub_units == 0:
+        return False
+    ja_line = pending_spoken[0]
+    ja_units = speakable_unit_count(ja_line)
+    if sub_units <= 4 and ja_units >= sub_units + 6:
+        return True
+    has_ja_clause_pause = any(c in ja_line for c in ("、", "，", ",", "…", "‥", "―", "—", "　", " "))
+    if has_ja_clause_pause and ja_units >= sub_units + 8 and ja_units >= int(sub_units * 1.8):
+        return True
+    return False
 
 
 def _split_spoken_sentences(spoken: str) -> list[str]:
@@ -256,24 +313,58 @@ class StreamingBubbleChunker:
         self._paren_depth: int = 0
         self._flush_on_paren_close: bool = False
 
-    def _consume_segment(self, seg: ParsedSegment) -> list[EmittedBubbleChunk]:
+    def _consume_segment(
+        self,
+        seg: ParsedSegment,
+        batch_out: list[EmittedBubbleChunk] | None = None,
+    ) -> list[EmittedBubbleChunk]:
         emitted: list[EmittedBubbleChunk] = []
-        # If a new `[ja:...]` block starts while leftover JA sentences from the previous tag block remain
-        # and we have pending un-punctuated text, flush them together before queueing the new block.
-        if seg.spoken_text and self._pending_spoken and self._text_buf.strip():
-            chunk_text = self._text_buf.strip()
-            self._text_buf = ""
-            emitted.append(
-                EmittedBubbleChunk(
-                    text=chunk_text,
-                    expression=self._pending_expr,
-                    motion=self._pending_motion,
-                    spoken_text=" ".join(self._pending_spoken).strip() or None,
+        # When a new `[ja:...]` block starts, isolate any state remaining from the previous tag block:
+        # - If un-punctuated (or held) text is buffered, flush it paired with `_pending_spoken`.
+        # - If previous text already flushed on punctuation yet the previous `[ja:...]` had an extra
+        #   sentence (e.g. `[ja:普通でしょ？バカ！]…吗，笨蛋！[ja:次の文]`), merge that leftover onto the
+        #   just-emitted chunk (or emit an audio continuation) so it never shifts into the next sentence.
+        if seg.spoken_text and (self._pending_spoken or self._text_buf.strip()):
+            leftover_spoken = " ".join(self._pending_spoken).strip() or None
+            if self._text_buf.strip():
+                chunk_text = self._text_buf.strip()
+                self._text_buf = ""
+                self._paren_depth = 0
+                self._flush_on_paren_close = False
+                has_speakable = speakable_unit_count(chunk_text) > 0
+                emitted.append(
+                    EmittedBubbleChunk(
+                        text=chunk_text,
+                        expression=self._pending_expr,
+                        motion=self._pending_motion,
+                        spoken_text=leftover_spoken if has_speakable else None,
+                    )
                 )
-            )
-            self._pending_expr = None
-            self._pending_motion = None
-            self._pending_spoken = []
+                if has_speakable:
+                    self._pending_spoken = []
+                    leftover_spoken = None
+                self._pending_expr = None
+                self._pending_motion = None
+
+            if leftover_spoken:
+                target_prev = emitted[-1] if emitted else (batch_out[-1] if batch_out else None)
+                if target_prev is not None:
+                    prev_spk = target_prev.spoken_text
+                    target_prev.spoken_text = (
+                        f"{prev_spk} {leftover_spoken}".strip() if prev_spk else leftover_spoken
+                    )
+                else:
+                    emitted.append(
+                        EmittedBubbleChunk(
+                            text="",
+                            expression=self._pending_expr,
+                            motion=self._pending_motion,
+                            spoken_text=leftover_spoken,
+                        )
+                    )
+                    self._pending_expr = None
+                    self._pending_motion = None
+                self._pending_spoken = []
 
         if seg.expression is not None:
             self._pending_expr = seg.expression
@@ -282,7 +373,11 @@ class StreamingBubbleChunker:
         if seg.spoken_text:
             self._pending_spoken.extend(_split_spoken_sentences(seg.spoken_text))
 
-        for ch in seg.text:
+        text = seg.text
+        n = len(text)
+        i = 0
+        while i < n:
+            ch = text[i]
             self._text_buf += ch
             if ch in _OPEN_PARENS:
                 self._paren_depth += 1
@@ -292,36 +387,57 @@ class StreamingBubbleChunker:
             is_delim = ch in _SENTENCE_DELIMITERS or (
                 ch in _CLAUSE_DELIMITERS and len(self._text_buf) >= self._soft_max_chars
             )
+            if is_delim:
+                # Absorb consecutive trailing delimiters & closing quotes/brackets (e.g. `哈……？！`, `笨蛋！”`)
+                # symmetrically with `_split_spoken_sentences` so `"！"` never splits off as a ghost chunk.
+                while i + 1 < n and (
+                    text[i + 1] in _SENTENCE_DELIMITERS or text[i + 1] in _SPOKEN_CLOSERS
+                ):
+                    i += 1
+                    nxt = text[i]
+                    self._text_buf += nxt
+                    if nxt in _CLOSE_PARENS and self._paren_depth > 0:
+                        self._paren_depth -= 1
+
             if is_delim and self._paren_depth > 0 and len(self._text_buf) < self._soft_max_chars:
                 self._flush_on_paren_close = True
-                continue
-
-            should_flush = is_delim or (
-                self._flush_on_paren_close and self._paren_depth == 0
-            )
-            if should_flush:
-                self._flush_on_paren_close = False
-                self._paren_depth = 0
-                chunk_text = self._text_buf.strip()
-                self._text_buf = ""
-                if chunk_text:
-                    spoken_one = self._pending_spoken.pop(0) if self._pending_spoken else None
-                    emitted.append(
-                        EmittedBubbleChunk(
-                            text=chunk_text,
-                            expression=self._pending_expr,
-                            motion=self._pending_motion,
-                            spoken_text=spoken_one,
+            else:
+                should_flush = is_delim or (
+                    self._flush_on_paren_close and self._paren_depth == 0
+                )
+                if should_flush and not _should_hold_for_single_ja_continuation(
+                    self._text_buf,
+                    self._pending_spoken,
+                    self._soft_max_chars,
+                ):
+                    self._flush_on_paren_close = False
+                    self._paren_depth = 0
+                    chunk_text = self._text_buf.strip()
+                    self._text_buf = ""
+                    if chunk_text:
+                        has_speakable = speakable_unit_count(chunk_text) > 0
+                        spoken_one = (
+                            self._pending_spoken.pop(0)
+                            if (has_speakable and self._pending_spoken)
+                            else None
                         )
-                    )
-                    self._pending_expr = None
-                    self._pending_motion = None
+                        emitted.append(
+                            EmittedBubbleChunk(
+                                text=chunk_text,
+                                expression=self._pending_expr,
+                                motion=self._pending_motion,
+                                spoken_text=spoken_one,
+                            )
+                        )
+                        self._pending_expr = None
+                        self._pending_motion = None
+            i += 1
         return emitted
 
     def feed(self, token_chunk: str) -> list[EmittedBubbleChunk]:
         out: list[EmittedBubbleChunk] = []
         for seg in self._stripper.feed_segments(token_chunk):
-            out.extend(self._consume_segment(seg))
+            out.extend(self._consume_segment(seg, out))
         return out
 
     def finish(self) -> list[EmittedBubbleChunk]:

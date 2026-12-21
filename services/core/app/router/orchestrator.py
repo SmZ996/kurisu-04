@@ -7,7 +7,7 @@ import logging
 import re
 import time
 import uuid
-from collections import deque
+from collections import Counter, deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -40,7 +40,7 @@ from app.router.providers import (
     LLMProviderClient,
     OpenAICompatibleProvider,
 )
-from app.router.tag_parser import StreamingBubbleChunker
+from app.router.tag_parser import StreamingBubbleChunker, speakable_unit_count
 from app.router.tools import ToolRegistry, build_default_tool_registry
 from app.router.types import (
     ChatMessage,
@@ -88,6 +88,36 @@ _TOOL_INTENT_RE = re.compile(
     r"ノート|メモ|実験ノート|フォルダ整理|ディレクトリ整理)",
     re.IGNORECASE,
 )
+
+
+def _ja_kanji_kana_chars(text: str) -> str:
+    return "".join(
+        ch
+        for ch in clean_spoken_text(text)
+        if ("\u3041" <= ch <= "\u3096")
+        or ("\u30a1" <= ch <= "\u30fa")
+        or ("\u4e00" <= ch <= "\u9fff")
+    )
+
+
+def _is_duplicate_fallback_ja(candidate_ja: str, prior_explicit_ja: str) -> bool:
+    """Detect when a missing-tag fallback JA translation was already spoken in `prior_explicit_ja`."""
+    cand = _ja_kanji_kana_chars(candidate_ja)
+    prior = _ja_kanji_kana_chars(prior_explicit_ja)
+    if len(cand) < 4 or len(prior) < 6:
+        return False
+    window_len = min(len(prior), max(len(cand) + 6, int(len(cand) * 1.4)))
+    prior_tail = prior[-window_len:]
+    if cand in prior_tail or prior_tail in cand:
+        return True
+    cand_bigrams = {cand[i : i + 2] for i in range(len(cand) - 1)}
+    tail_bigrams = {prior_tail[i : i + 2] for i in range(len(prior_tail) - 1)}
+    if cand_bigrams and (len(cand_bigrams & tail_bigrams) / len(cand_bigrams)) >= 0.42:
+        return True
+    c_cnt = Counter(cand)
+    t_cnt = Counter(prior_tail)
+    shared_chars = sum(min(cnt, t_cnt[ch]) for ch, cnt in c_cnt.items())
+    return (shared_chars / len(cand)) >= 0.72
 
 
 def _is_valid_japanese_voice_line(text: str, *, allow_ascii_only: bool = True) -> bool:
@@ -221,6 +251,15 @@ class MultiModelRouter:
     def set_tool_registry(self, registry: ToolRegistry) -> None:
         """Mount Phase 4 productivity ToolRegistry cleanly."""
         self.tool_registry = registry
+
+    def clear_short_term_history(self) -> int:
+        """Clear Layer 0 RAM chat turns on worldline/persona switch so prior tone never bleeds over.
+
+        Long-term `bge-m3` SQLite memories (`FourLayerMemoryEngine`) remain completely intact.
+        """
+        cleared = len(self._history)
+        self._history.clear()
+        return cleared
 
     def record_proactive_turn(self, note: str, assistant_text: str) -> None:
         """Append proactive chatter to Layer 0 RAM history ONLY (never long-term SQLite)."""
@@ -874,14 +913,8 @@ class MultiModelRouter:
         collected_clean_parts: list[str] = []
         tts_tripped_for_turn = False
         active_expression: str | None = None
-
-        def _has_ja_kana_or_ascii_only(s: str) -> bool:
-            has_kana = any("\u3040" <= ch <= "\u30ff" for ch in s)
-            if has_kana:
-                return True
-            # Pure English/ASCII (e.g. "El Psy Kongroo") doesn't need Chinese->Japanese translation
-            has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in s)
-            return not has_cjk
+        last_explicit_ja_line = ""
+        last_explicit_ja_overflow = False
 
         async def _build_perform_message(
             text_chunk: str,
@@ -892,6 +925,7 @@ class MultiModelRouter:
             is_final: bool = False,
         ) -> AssistantPerformMessage:
             nonlocal tts_tripped_for_turn, active_expression
+            nonlocal last_explicit_ja_line, last_explicit_ja_overflow
             if expression:
                 active_expression = expression
 
@@ -909,13 +943,35 @@ class MultiModelRouter:
                     allow_ascii_fallback = active_loc != "en"
                     if spoken_text and _is_valid_japanese_voice_line(spoken_text, allow_ascii_only=True):
                         voice_line = spoken_text.strip()
+                        sub_units = speakable_unit_count(text_chunk)
+                        ja_units = speakable_unit_count(voice_line)
+                        last_explicit_ja_line = voice_line
+                        last_explicit_ja_overflow = sub_units > 0 and ja_units >= sub_units + 6
                     elif not clean_spoken_text(text_chunk):
                         voice_line = ""
                     elif _is_valid_japanese_voice_line(text_chunk, allow_ascii_only=allow_ascii_fallback):
                         voice_line = text_chunk.strip()
+                        last_explicit_ja_line = ""
+                        last_explicit_ja_overflow = False
                     else:
                         translated = await self._translate_line_to_kurisu_ja(text_chunk.strip())
-                        voice_line = translated if _is_valid_japanese_voice_line(translated) else ""
+                        candidate = translated if _is_valid_japanese_voice_line(translated) else ""
+                        if (
+                            candidate
+                            and last_explicit_ja_overflow
+                            and _is_duplicate_fallback_ja(candidate, last_explicit_ja_line)
+                        ):
+                            logger.info(
+                                "Suppressed duplicate fallback JA TTS for utterance_id=%s (%r already covered by %r)",
+                                utt_id,
+                                candidate,
+                                last_explicit_ja_line,
+                            )
+                            voice_line = ""
+                        else:
+                            voice_line = candidate
+                            last_explicit_ja_line = ""
+                            last_explicit_ja_overflow = False
                 else:
                     voice_line = text_chunk.strip() or (spoken_text or "").strip()
 

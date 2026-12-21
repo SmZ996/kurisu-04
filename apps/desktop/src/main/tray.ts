@@ -1,12 +1,14 @@
 import { Menu, Tray, nativeImage } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type {
-  BackendStatus,
-  BanterFrequency,
-  DesktopStateSnapshot,
-  SettingsTabName,
-  SttQuickMode
+import {
+  filterPresetsForTray,
+  formatShortPersonaLabel,
+  type BackendStatus,
+  type BanterFrequency,
+  type DesktopStateSnapshot,
+  type SettingsTabName,
+  type SttQuickMode
 } from '../shared/ipc';
 import type { FpsOption, TtsMode } from '../shared/protocol';
 import {
@@ -20,6 +22,7 @@ export interface TrayCallbacks {
   onToggleInputWindow: () => void;
   onToggleNotebookWindow: () => void;
   onOpenSettings: (tab: SettingsTabName) => void;
+  onSelectPersonaPreset: (presetId: string) => void;
   onSetLocalePreference: (preference: LocalePreference) => void;
   onSetFps: (fps: FpsOption) => void;
   onToggleLock: () => void;
@@ -157,6 +160,41 @@ export class KurisuTrayManager {
       state.localePreference === 'auto'
         ? `Auto · ${formatLocaleDisplayName(loc)}`
         : formatLocaleDisplayName(loc);
+    const activePresetId = state.activePresetId || 'kurisu_amadeus_default';
+    const { builtinForLocale, customPresets } = filterPresetsForTray(
+      state.personaPresets,
+      loc,
+      activePresetId
+    );
+    const activePresetObj = (state.personaPresets || []).find((p) => p.id === activePresetId);
+    const currentPersonaShort = formatShortPersonaLabel(activePresetObj?.name);
+    const personaSubmenu: Electron.MenuItemConstructorOptions[] = [
+      ...builtinForLocale.map((p) => ({
+        label: p.worldline_code ? `[${p.worldline_code}] ${p.name}` : p.name,
+        type: 'radio' as const,
+        checked: p.id === activePresetId,
+        click: () => this.callbacks.onSelectPersonaPreset(p.id)
+      })),
+      ...(customPresets.length > 0
+        ? [
+            { type: 'separator' as const },
+            ...customPresets.map((p) => ({
+              label: `${p.name} (${t(loc, 'tray.persona.customTag')})`,
+              type: 'radio' as const,
+              checked: p.id === activePresetId,
+              click: () => this.callbacks.onSelectPersonaPreset(p.id)
+            }))
+          ]
+        : []),
+      ...(builtinForLocale.length > 0 || customPresets.length > 0
+        ? [{ type: 'separator' as const }]
+        : []),
+      {
+        label: t(loc, 'tray.settings.persona'),
+        click: () => this.callbacks.onOpenSettings('persona')
+      }
+    ];
+
     const template: Electron.MenuItemConstructorOptions[] = [
       {
         label: t(loc, 'tray.header'),
@@ -184,6 +222,10 @@ export class KurisuTrayManager {
       {
         label: t(loc, 'tray.notebook', { suffix: notebookSuffix }),
         click: () => this.callbacks.onToggleNotebookWindow()
+      },
+      {
+        label: t(loc, 'tray.persona.menu', { current: currentPersonaShort }),
+        submenu: personaSubmenu
       },
       {
         label: t(loc, 'tray.settings.persona'),
